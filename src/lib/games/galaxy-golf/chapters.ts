@@ -19,6 +19,8 @@ export type Chapter = {
   sky: [string, string, string];
   accent: string;
   recipes: Recipe[];
+  /** 「むずかしい」の銀河：ひとこと・空の色・さがす条件 */
+  hard: { lead: string; sky: [string, string, string]; recipes: Recipe[] };
 };
 
 export const CHAPTERS: Chapter[] = [
@@ -34,6 +36,14 @@ export const CHAPTERS: Chapter[] = [
       { planets: ["suika"], maybe: ["mikan"], extra: 1, open: [0.03, 0.12], sure: [0.45, 1], bend: 1.4, layouts: ["up", "cross"] },
       { planets: ["suika", "mikan"], maybe: ["mikan"], extra: 1, open: [0.02, 0.1], sure: [0.35, 0.9], bend: 2.2 },
     ],
+    hard: {
+      lead: "重い星だらけ。引っぱられて、ふりまわされて、その先に道がある。",
+      sky: ["#0b0a1f", "#3a1530", "#8a3a2c"],
+      recipes: [
+        { planets: ["suika", "mikan", "mikan"], maybe: ["mikan"], extra: 1, open: [0.002, 0.035], sure: [0.12, 0.34], bend: 3, minPar: 3, maxDirect: 0.8 },
+        { planets: ["suika", "suika", "mikan"], maybe: ["mikan"], extra: 1, open: [0.002, 0.035], sure: [0.1, 0.32], bend: 3.6, minPar: 3, maxDirect: 0.8 },
+      ],
+    },
   },
   {
     id: "daifuku",
@@ -47,6 +57,14 @@ export const CHAPTERS: Chapter[] = [
       { planets: ["suika", "daifuku"], maybe: ["mikan", "daifuku"], extra: 1, clouds: 1, open: [0.008, 0.08], sure: [0.28, 0.9], use: ["cloud"], bend: 2 },
       { planets: ["suika", "daifuku", "mikan"], clouds: 2, open: [0.008, 0.07], sure: [0.25, 0.8], use: ["cloud"], bend: 2.4 },
     ],
+    hard: {
+      lead: "雲がいっぱい。強く打っても、ふわっと止められる。",
+      sky: ["#120a24", "#42163f", "#96405f"],
+      recipes: [
+        { planets: ["suika", "daifuku", "mikan"], maybe: ["mikan", "daifuku"], extra: 1, clouds: 2, open: [0.002, 0.03], sure: [0.1, 0.32], use: ["cloud"], bend: 2.8, minPar: 3, maxDirect: 0.8 },
+        { planets: ["suika", "daifuku", "daifuku"], maybe: ["mikan"], extra: 1, clouds: 3, open: [0.002, 0.03], sure: [0.09, 0.3], use: ["cloud"], bend: 3, minPar: 3, maxDirect: 0.8 },
+      ],
+    },
   },
   {
     id: "temari",
@@ -60,6 +78,14 @@ export const CHAPTERS: Chapter[] = [
       { planets: ["temari", "temari"], maybe: ["mikan", "daifuku"], extra: 1, open: [0.008, 0.08], sure: [0.24, 0.9], use: ["bounce"], bend: 1.2 },
       { planets: ["temari", "temari", "suika"], maybe: ["mikan"], extra: 1, open: [0.006, 0.07], sure: [0.2, 0.8], use: ["bounce"], bend: 1.8 },
     ],
+    hard: {
+      lead: "右も左も、てまりだらけ。はねる先の、その先まで読む。",
+      sky: ["#0a0f26", "#1f2358", "#7a2f63"],
+      recipes: [
+        { planets: ["temari", "temari", "suika"], maybe: ["temari", "mikan"], extra: 1, open: [0.002, 0.03], sure: [0.09, 0.3], use: ["bounce"], bend: 2.2, minPar: 3, maxDirect: 0.8 },
+        { planets: ["temari", "temari", "temari", "mikan"], maybe: ["ume"], extra: 1, open: [0.002, 0.03], sure: [0.08, 0.3], use: ["bounce"], bend: 2.4, minPar: 3, maxDirect: 0.8 },
+      ],
+    },
   },
   {
     id: "ume",
@@ -73,6 +99,14 @@ export const CHAPTERS: Chapter[] = [
       { planets: ["ume", "ume", "mikan"], maybe: ["daifuku"], extra: 1, open: [0.006, 0.07], sure: [0.22, 0.8], bend: 2 },
       { planets: ["ume", "ume", "suika"], maybe: ["temari", "daifuku"], extra: 1, open: [0.005, 0.07], sure: [0.18, 0.8], bend: 2.4 },
     ],
+    hard: {
+      lead: "うめぼしの大群。すきまは、ほんのすこし。",
+      sky: ["#160818", "#4d0f2e", "#a32b2b"],
+      recipes: [
+        { planets: ["ume", "ume", "ume", "mikan"], maybe: ["suika"], extra: 1, open: [0.002, 0.03], sure: [0.1, 0.32], bend: 2.4, minPar: 3, maxDirect: 0.8 },
+        { planets: ["ume", "ume", "suika", "temari"], maybe: ["ume", "daifuku"], extra: 1, open: [0.002, 0.03], sure: [0.08, 0.3], bend: 2.8, minPar: 3, maxDirect: 0.8 },
+      ],
+    },
   },
   {
     id: "tsukimi",
@@ -86,6 +120,14 @@ export const CHAPTERS: Chapter[] = [
       { planets: ["mikan", "mame"], maybe: ["ume", "daifuku"], extra: 1, moons: 1, open: [0.006, 0.07], sure: [0.18, 0.8], bend: 2 },
       { planets: ["suika", "mikan", "mame"], maybe: ["daifuku"], extra: 1, moons: 2, open: [0.005, 0.07], sure: [0.16, 0.8], bend: 2.4 },
     ],
+    hard: {
+      lead: "くろまめが2つ。まわる月との、間合いをはかる。",
+      sky: ["#05060f", "#141a3f", "#4a2f63"],
+      recipes: [
+        { planets: ["mikan", "mame", "mame"], maybe: ["mikan", "daifuku"], extra: 1, moons: 1, open: [0.002, 0.03], sure: [0.1, 0.32], bend: 2.4, minPar: 3, maxDirect: 0.8 },
+        { planets: ["suika", "mikan", "mame"], maybe: ["ume", "temari"], extra: 1, moons: 2, open: [0.002, 0.03], sure: [0.08, 0.3], bend: 2.8, minPar: 3, maxDirect: 0.8 },
+      ],
+    },
   },
   {
     id: "chikuwa",
@@ -99,6 +141,14 @@ export const CHAPTERS: Chapter[] = [
       { planets: ["suika", "temari"], maybe: ["ume", "daifuku"], extra: 1, warps: 1, open: [0.005, 0.07], sure: [0.16, 0.8], use: ["warp"], bend: 1.8 },
       { planets: ["suika", "temari", "ume"], maybe: ["daifuku"], extra: 1, clouds: 1, warps: 1, open: [0.004, 0.07], sure: [0.12, 0.8], use: ["warp"], bend: 2.4 },
     ],
+    hard: {
+      lead: "ちくわが2組。どこから入って、どこへ出る？",
+      sky: ["#050f16", "#0e3340", "#4b3a63"],
+      recipes: [
+        { planets: ["suika", "temari"], maybe: ["ume", "mikan"], extra: 1, warps: 2, open: [0.002, 0.03], sure: [0.08, 0.3], use: ["warp"], bend: 2, minPar: 3, maxDirect: 0.8 },
+        { planets: ["suika", "temari", "ume"], maybe: ["mame", "mikan"], extra: 1, clouds: 1, warps: 2, open: [0.002, 0.03], sure: [0.07, 0.28], use: ["warp"], bend: 2.6, minPar: 3, maxDirect: 0.8 },
+      ],
+    },
   },
 ];
 

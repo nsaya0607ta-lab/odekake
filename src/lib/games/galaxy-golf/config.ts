@@ -71,3 +71,5 @@ export const STAR_COUNT = 3;
 export const GUIDE_SECONDS = 0.85;
 /** はじめの銀河だけは、すこし先まで見える */
 export const GUIDE_SECONDS_EASY = 1.35;
+/** 「むずかしい」は、半分だけ */
+export const GUIDE_SECONDS_HARD = 0.42;

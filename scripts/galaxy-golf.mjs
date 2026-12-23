@@ -4,12 +4,13 @@
  * =============================================================
  * 本番と同じ物理・解析・銀河づくり（src/lib/games/galaxy-golf/*.ts）を、Node でそのまま動かす。
  *
- *   node scripts/galaxy-golf.mjs verify            … 全部のステージの答え・パー・決まりごとを確かめる（数字を変えたら必ず）
- *   node scripts/galaxy-golf.mjs human [人数(40)]   … 手がぶれるボットに遊ばせて、ステージごとの平均スコアを出す
- *   node scripts/galaxy-golf.mjs daily [日数(60)]   … きょうの銀河が、かならず作れるか・どれくらい計算するか
+ *   node scripts/galaxy-golf.mjs verify [難易度]          … 全部のステージの答え・パー・決まりごとを確かめる（数字を変えたら必ず）
+ *   node scripts/galaxy-golf.mjs human [人数(40)] [難易度] … 手がぶれるボットに遊ばせて、ステージごとの平均スコアを出す
+ *   node scripts/galaxy-golf.mjs daily [日数(60)] [難易度] … きょうの銀河が、かならず作れるか・どれくらい計算するか
  *   node scripts/galaxy-golf.mjs search <章> <段> [個数(12)] [出力.html] [種のはじめ] … ステージの候補をさがして、絵の一覧を書き出す
- *        章は chapters.ts の id、段は recipes の番号（0〜2）
- *   node scripts/galaxy-golf.mjs sheet [出力.html]  … いまのステージ全部の絵の一覧（白い線が一筆書き）
+ *        章は chapters.ts の id（むずかしいは h-mikan のように h- をつける）、段は recipes の番号
+ *   node scripts/galaxy-golf.mjs sheet [出力.html] [難易度] … いまのステージ全部の絵の一覧（白い線が一筆書き）
+ *   難易度は normal か hard。書かなければ、両方。verify・human は、章だけ（mikan・hume のように）でもよい
  *
  * Node 22.18 以上（TypeScript の型をそのまま外して読み込める版）が必要。
  */
@@ -102,8 +103,9 @@ const page = (body) => `<!doctype html><meta charset="utf-8"><body style="margin
 /* ---------- ステージさがし ---------- */
 
 if (cmd === "search") {
-  const chapter = CH.CHAPTERS.find((c) => c.id === args[0]);
-  const recipe = chapter?.recipes[Number(args[1] ?? 0)];
+  const hard = args[0]?.startsWith("h-");
+  const chapter = CH.CHAPTERS.find((c) => c.id === (hard ? args[0].slice(2) : args[0]));
+  const recipe = (hard ? chapter?.hard : chapter)?.recipes[Number(args[1] ?? 0)];
   if (!recipe) throw new Error("章の id と段の番号をたしかめてください");
   const want = Number(args[2] ?? 12);
   const out = args[3] ?? "galaxy-golf-search.html";
@@ -120,10 +122,16 @@ if (cmd === "search") {
   process.exit(0);
 }
 
-const { STAGES } = await load("stages.ts");
+const T = await load("stages.ts");
+const only = args.find((a) => a === "normal" || a === "hard");
+const LEVELS = only ? [only] : ["normal", "hard"];
+/** verify hume・human 12 mikan のように、id のはじめを書くと、その章だけ */
+const part = args.find((a) => /^h?(?:mikan|daifuku|temari|ume|tsukimi|chikuwa)/.test(a));
+const STAGES = LEVELS.flatMap((level) => T.stagesOf(level)).filter((s) => !part || s.id.startsWith(part));
+const label = (i) => `${T.levelOf(STAGES[i].id) === "hard" ? "むずかしい" : ""}${CH.CHAPTERS.find((c) => c.id === STAGES[i].chapter)?.name ?? "？"}${STAGES[i].id.slice(-1)}「${STAGES[i].name}」`;
 
 if (cmd === "sheet") {
-  writeFileSync(args[0] ?? "galaxy-golf-stages.html", page(STAGES.map((s, i) => drawCourse(s.course, s.ace, `${i + 1} ${s.name} P${s.course.par} 筆${s.aceSure}`)).join("")));
+  writeFileSync(args.find((a) => a.endsWith(".html")) ?? "galaxy-golf-stages.html", page(STAGES.map((s, i) => drawCourse(s.course, s.ace, `${i + 1} ${s.name} P${s.course.par} 筆${s.aceSure}`)).join("")));
 }
 
 /* ---------- 確かめ ---------- */
@@ -167,33 +175,37 @@ async function verifyCodes() {
   const bad = [];
   const rng = M.createRng(7);
   const shot = () => ({ a: Math.floor(rng() * C.ANGLE_STEPS), p: Math.floor(rng() * (C.POWER_STEPS + 1)) });
-  const refs = [...STAGES.map((s) => ({ kind: "stage", id: s.id })), { kind: "daily", date: "2026-12-24" }, { kind: "number", no: 1 }, { kind: "number", no: K.MAX_GALAXY_NO }];
+  const all = [...T.stagesOf("normal"), ...T.stagesOf("hard")];
+  const refs = [...all.map((s) => ({ kind: "stage", id: s.id })), { kind: "daily", date: "2026-12-24" }, { kind: "number", no: 1 }, { kind: "number", no: K.MAX_GALAXY_NO }, { kind: "daily", date: "2026-12-24", hard: true }, { kind: "number", no: 77, hard: true }];
   for (const ref of refs) for (let n = 1; n <= K.MAX_CODE_SHOTS; n += 1) {
     const shots = Array.from({ length: n }, shot);
     const back = K.decodeChallenge(K.encodeChallenge(ref, shots));
     if (JSON.stringify(back) !== JSON.stringify({ ref, shots })) bad.push(`挑戦状が元にもどらない ${JSON.stringify(ref)} ${n}打`);
   }
-  for (const text of ["", "s", "s.mikan-1", "s.mikan-1.", "s.mikan-1.abc", "s.mikan-1.zzzz", "s.MIKAN-1.0000", "d.20261399.0000", "d.20260230.0000", "n.0.0000", "n.1000000.0000", "x.1.0000", "n.1.0000.0", `n.1.${"0000".repeat(13)}`]) {
+  for (const text of ["", "s", "s.mikan-1", "s.mikan-1.", "s.mikan-1.abc", "s.mikan-1.zzzz", "s.MIKAN-1.0000", "d.20261399.0000", "d.20260230.0000", "n.0.0000", "n.1000000.0000", "x.1.0000", "n.1.0000.0", "sh.mikan-1.0000", "h.1.0000", "nh.0.0000", `n.1.${"0000".repeat(13)}`]) {
     if (K.decodeChallenge(text) !== null) bad.push(`こわれた挑戦状を読んでしまう：${text}`);
   }
   let save = R.emptySave();
-  STAGES.forEach((s, i) => (save = R.recordStage(save, s.id, { score: 1 + (i % 5), shots: [s.ace] })));
-  save = R.recordStage(save, STAGES[1].id, { score: 9, shots: [STAGES[1].ace] });
-  if (save.best[STAGES[1].id].score !== 2) bad.push("わるいスコアで、ベストが上書きされる");
-  save = R.recordNumber(R.recordDaily(save, "2026-12-24", { score: 2, shots: [shot(), shot()], par: 3 }), 42, { score: 3, shots: [shot()], par: 2 });
-  save = { ...save, ball: "bidama", seen: ["howto"], strokes: 12 };
+  all.forEach((s, i) => (save = R.recordStage(save, s.id, { score: 1 + (i % 5), shots: [s.ace] })));
+  save = R.recordStage(save, all[1].id, { score: 9, shots: [all[1].ace] });
+  if (save.best[all[1].id].score !== 2) bad.push("わるいスコアで、ベストが上書きされる");
+  for (const level of ["normal", "hard"]) save = R.recordNumber(R.recordDaily(save, "2026-12-24", { score: 2, shots: [shot(), shot()], par: 3 }, level), 42, { score: 3, shots: [shot()], par: 2 }, level);
+  save = { ...save, ball: "bidama", level: "hard", seen: ["howto"], strokes: 12 };
   if (JSON.stringify(R.parseSave(R.stringifySave(save))) !== JSON.stringify(save)) bad.push("記録が元にもどらない");
   for (const text of [null, "", "{", "[]", "null", '{"v":2}', '{"v":1,"best":[],"daily":7,"seen":{},"strokes":"9"}', '{"v":1,"best":{"mikan-1":{"s":0,"k":"0000"},"nai-1":{"s":1,"k":"0000"}},"ball":"tsuki"}']) {
     if (JSON.stringify(R.parseSave(text)) !== JSON.stringify(R.emptySave())) bad.push(`こわれた記録を読んでしまう：${text}`);
   }
-  if (R.dailyStreak({ ...R.emptySave(), daily: { "2026-12-31": {}, "2027-01-01": {} } }, "2027-01-02") !== 2) bad.push("れんぞく日数が年をまたげない");
-  if (R.BALLS.at(-1).need > R.MAX_HANAMARU) bad.push("最後のボールがとどかない");
+  // 「むずかしい」ができる前の記録も、そのまま読める
+  const old = R.parseSave('{"v":1,"best":{"mikan-1":{"s":1,"k":"0000"}},"daily":{"2026-12-24":{"s":2,"k":"0000","p":3}},"numbers":{"7":{"s":3,"k":"0000","p":2}},"ball":"tennis","seen":["howto"],"strokes":5}');
+  if (old.best["mikan-1"]?.score !== 1 || !old.daily["2026-12-24"] || !old.numbers["7"] || old.level !== "normal" || old.strokes !== 5) bad.push("前の形の記録が読めない");
+  if (R.dailyStreak({ ...R.emptySave(), daily: { "2026-12-31": {} }, hardDaily: { "2027-01-01": {} } }, "2027-01-02") !== 2) bad.push("れんぞく日数が年をまたげない");
+  for (const b of R.BALLS) if (b.need > R.MAX_HANAMARU) bad.push(`ボール「${b.name}」がとどかない`);
   return bad;
 }
 
 if (cmd === "verify") {
   const results = await eachStage(STAGES.length, verifyStage);
-  const bad = results.flatMap((list, i) => list.map((msg) => `${i + 1}「${STAGES[i].name}」 ${msg}`));
+  const bad = results.flatMap((list, i) => list.map((msg) => `${label(i)} ${msg}`));
   bad.push(...(await verifyCodes()));
   // 端末で答えがちがう関数を、物理・解析・銀河づくりに使っていないか
   for (const file of ["dmath.ts", "physics.ts", "solver.ts", "generator.ts"]) {
@@ -207,10 +219,15 @@ if (cmd === "verify") {
     worst = Math.max(worst, Math.abs(M.dsin(a) - Math.sin(a)), Math.abs(M.dcos(a) - Math.cos(a)), Math.abs(M.datan2(M.dsin(a), M.dcos(a)) - Math.atan2(Math.sin(a), Math.cos(a))) % (M.TAU - 1e-6));
   }
   if (worst > 1e-9) bad.push(`三角関数の誤差が大きい: ${worst}`);
-  if (STAGES.length !== CH.CHAPTERS.length * CH.STAGES_PER_CHAPTER) bad.push(`ステージの数が ${STAGES.length}`);
-  if (new Set(STAGES.map((s) => s.id)).size !== STAGES.length) bad.push("id がかさなっている");
-  STAGES.forEach((s, i) => {
-    if (s.chapter !== CH.CHAPTERS[Math.floor(i / CH.STAGES_PER_CHAPTER)]?.id) bad.push(`${i + 1}「${s.name}」 章の順番がちがう`);
+  const all = [...T.stagesOf("normal"), ...T.stagesOf("hard")];
+  const each = CH.CHAPTERS.length * CH.STAGES_PER_CHAPTER;
+  if (all.length !== each * 2) bad.push(`ステージの数が ${all.length}`);
+  if (new Set(all.map((s) => s.id)).size !== all.length) bad.push("id がかさなっている");
+  if (new Set(all.map((s) => s.name)).size !== all.length) bad.push("名前がかさなっている");
+  all.forEach((s, i) => {
+    const chapter = CH.CHAPTERS[Math.floor((i % each) / CH.STAGES_PER_CHAPTER)]?.id;
+    if (s.chapter !== chapter || s.id !== `${i >= each ? "h" : ""}${chapter}-${(i % CH.STAGES_PER_CHAPTER) + 1}`) bad.push(`${s.id}「${s.name}」 順番か id がちがう`);
+    if (i >= each && s.course.par < 3) bad.push(`${s.id}「${s.name}」 むずかしいのに、パーが ${s.course.par}`);
   });
   for (const msg of bad) console.log(`✗ ${msg}`);
   console.log(bad.length ? `${bad.length}件の問題があります` : `✓ ${STAGES.length}ステージぜんぶ、一筆書き（スコア1）の答えあり・行き止まりなし・計算の一致を確認`);
@@ -267,8 +284,12 @@ if (cmd === "human") {
     });
   });
   console.log(`スコア（打った数＋とりのこし）の平均・${n}人ずつ　＊は1（一筆書き）を出した人のわりあい`);
-  rows.forEach((cols, i) => console.log(`${String(i + 1).padStart(2)} ${STAGES[i].name.padEnd(12, "　")} P${STAGES[i].course.par} 筆${STAGES[i].aceSure.toFixed(2)} | ${cols.map((c) => `${c.label} ${c.avg.toFixed(2)} ＊${c.one}% パー以内${c.par}%`).join(" | ")}`));
-  console.log("平均", Object.keys(PEOPLE).map((label, k) => `${label} ${(rows.reduce((s, r) => s + r[k].avg, 0) / rows.length).toFixed(2)}`).join(" / "));
+  rows.forEach((cols, i) => console.log(`${label(i).padEnd(20, "　")} P${STAGES[i].course.par} 筆${STAGES[i].aceSure.toFixed(2)} | ${cols.map((c) => `${c.label} ${c.avg.toFixed(2)} ＊${c.one}% パー以内${c.par}%`).join(" | ")}`));
+  for (const level of LEVELS) {
+    const mine = rows.filter((_, i) => T.levelOf(STAGES[i].id) === level);
+    if (!mine.length) continue;
+    console.log(level === "hard" ? "むずかしい" : "ふつう", "の平均：", Object.keys(PEOPLE).map((who, k) => `${who} ${(mine.reduce((s, r) => s + r[k].avg, 0) / mine.length).toFixed(2)}`).join(" / "));
+  }
 }
 
 /* ---------- きょうの銀河 ---------- */
@@ -276,34 +297,29 @@ if (cmd === "human") {
 if (cmd === "daily") {
   const days = Number(args[0] ?? 60);
   const start = Date.UTC(2026, 11, 20);
-  const pars = {};
-  let most = 0;
-  let sum = 0;
-  let fails = 0;
-  for (let d = 0; d < days; d += 1) {
-    const date = new Date(start + d * 86400000).toISOString().slice(0, 10);
-    const work = G.makeCourse(G.dailySeed(date), G.dailyRecipe(date).recipe);
+  const makeDay = (job) => {
+    const level = LEVELS[Math.floor(job / days)];
+    const date = new Date(start + (job % days) * 86400000).toISOString().slice(0, 10);
+    const work = G.makeCourse(G.dailySeed(date, level), G.dailyRecipe(date, level).recipe);
     let shots = 0;
     let step = work.next();
     while (!step.done) {
       shots += step.value;
       step = work.next();
     }
-    if (!step.value) {
-      fails += 1;
-      console.log(`✗ ${date} は作れなかった`);
-      continue;
-    }
     const m = step.value;
+    if (!m) return { shots, bad: `${date} は作れなかった` };
     const check = S.playShots(m.course, [m.ace]);
-    if (!check.ok || check.score !== 1) {
-      fails += 1;
-      console.log(`✗ ${date} の一筆書きが合わない`);
-    }
-    pars[m.course.par] = (pars[m.course.par] ?? 0) + 1;
-    most = Math.max(most, shots);
-    sum += shots;
-  }
-  console.log(`${days}日ぶん：失敗 ${fails}・パー ${JSON.stringify(pars)}・計算した打ち方 平均 ${Math.round(sum / days).toLocaleString()} 最大 ${most.toLocaleString()}`);
-  process.exit(fails ? 1 : 0);
+    return { shots, par: m.course.par, bad: check.ok && check.score === 1 ? "" : `${date} の一筆書きが合わない` };
+  };
+  const rows = await eachStage(days * LEVELS.length, makeDay);
+  LEVELS.forEach((level, k) => {
+    const mine = rows.slice(k * days, (k + 1) * days);
+    const pars = {};
+    for (const r of mine) if (r.par) pars[r.par] = (pars[r.par] ?? 0) + 1;
+    const counts = mine.map((r) => r.shots).sort((a, b) => a - b);
+    for (const r of mine) if (r.bad) console.log(`✗ ${level} ${r.bad}`);
+    console.log(`${level} ${days}日ぶん：失敗 ${mine.filter((r) => r.bad).length}・パー ${JSON.stringify(pars)}・計算した打ち方 平均 ${Math.round(counts.reduce((a, b) => a + b, 0) / days).toLocaleString()} まん中 ${counts[Math.floor(days / 2)].toLocaleString()} 最大 ${counts.at(-1).toLocaleString()}`);
+  });
+  process.exit(rows.some((r) => r.bad) ? 1 : 0);
 }

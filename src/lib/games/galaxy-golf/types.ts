@@ -1,5 +1,8 @@
 import type { BodyKind } from "./config";
 
+/** 難易度。物理もルールも同じで、銀河（ステージ・きょうの銀河・番号）と、ねらいの線の長さがちがう */
+export type Level = "normal" | "hard";
+
 /** 星。orbit があれば (x, y) を中心に半径 orbit.r でまわる（w は1秒に進む角度、p ははじめの角度。ラジアン） */
 export type Body = { k: BodyKind; x: number; y: number; r: number; orbit?: { r: number; w: number; p: number } };
 export type Cloud = { x: number; y: number; r: number };

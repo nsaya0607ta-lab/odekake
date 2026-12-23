@@ -1,12 +1,13 @@
 /**
- * 30のステージ
+ * 「ふつう」の30ステージ（「むずかしい」の30は stages-hard.ts）
  * =============================================================
  * scripts/galaxy-golf.mjs search で見つけた銀河から、軌道のきれいなものをえらんで名前をつけたもの。
  * ace は「1打で金平糖ぜんぶ＋ゴール」の打ち方、aceSure は、手がぶれてもそれが決まるわりあい（むずかしさの目安）。
  * 数字を1つでも変えたら、必ず node scripts/galaxy-golf.mjs verify を通すこと。
  */
 import type { ChapterId } from "./chapters";
-import type { Course, Shot } from "./types";
+import { HARD_STAGES } from "./stages-hard";
+import type { Course, Level, Shot } from "./types";
 
 export type Stage = { id: string; chapter: ChapterId; name: string; course: Course; ace: Shot; aceSure: number };
 
@@ -638,7 +639,13 @@ export const STAGES: Stage[] = [
   },
 ];
 
-const BY_ID = new Map(STAGES.map((s) => [s.id, s]));
+const BY_LEVEL: Record<Level, Stage[]> = { normal: STAGES, hard: HARD_STAGES };
+const BY_ID = new Map([...STAGES, ...HARD_STAGES].map((s) => [s.id, s]));
+const HARD_IDS = new Set(HARD_STAGES.map((s) => s.id));
+
+export const stagesOf = (level: Level): Stage[] => BY_LEVEL[level];
+
+export const levelOf = (id: string): Level => (HARD_IDS.has(id) ? "hard" : "normal");
 
 export function findStage(id: string): Stage | undefined {
   return BY_ID.get(id);

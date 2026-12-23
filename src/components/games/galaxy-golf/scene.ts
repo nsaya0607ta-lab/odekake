@@ -1136,8 +1136,8 @@ export class GalaxyScene {
       disc(q.x, q.y, q.r, "#ffc6e0");
       c.globalAlpha = 1;
     }
-    for (const w of this.o.course.warps) for (const [x, y] of [[w.ax, w.ay], [w.bx, w.by]] as const) {
-      c.strokeStyle = "#d9a066";
+    for (const [i, w] of this.o.course.warps.entries()) for (const [x, y] of [[w.ax, w.ay], [w.bx, w.by]] as const) {
+      c.strokeStyle = i % 2 ? "#6fae54" : "#d9a066";
       c.lineWidth = 7;
       c.beginPath();
       c.arc(x, y, 16, 0, Math.PI * 2);
