@@ -1,0 +1,105 @@
+/**
+ * 6つの銀河（章）と、それぞれのステージを探すときの条件
+ * =============================================================
+ * ステージは手で置いたものではなく、scripts/galaxy-golf.mjs search が条件に合う銀河をたくさん作り、
+ * その中から人が見てえらんだもの（stages.ts）。ここの recipe を変えても、できあがったステージは変わらない。
+ */
+import type { BodyKind } from "./config";
+import type { Recipe } from "./generator";
+
+export type ChapterId = "mikan" | "daifuku" | "temari" | "ume" | "tsukimi" | "chikuwa";
+
+export type Chapter = {
+  id: ChapterId;
+  name: string;
+  lead: string;
+  /** はじめて出てくるもの */
+  fresh: (BodyKind | "cloud" | "warp")[];
+  /** 夜空の色（上・まん中・下）と、差し色 */
+  sky: [string, string, string];
+  accent: string;
+  recipes: Recipe[];
+};
+
+export const CHAPTERS: Chapter[] = [
+  {
+    id: "mikan",
+    name: "みかん銀河",
+    lead: "星の近くを通ると、球が曲がる。まずは重力となかよくなろう。",
+    fresh: ["mikan", "suika"],
+    sky: ["#11163a", "#2b2a63", "#6a4a7d"],
+    accent: "#ffa94d",
+    recipes: [
+      { planets: ["mikan"], maybe: ["mikan"], extra: 1, open: [0.05, 0.16], sure: [0.55, 1], bend: 0.7, layouts: ["up"] },
+      { planets: ["suika"], maybe: ["mikan"], extra: 1, open: [0.03, 0.12], sure: [0.45, 1], bend: 1.4, layouts: ["up", "cross"] },
+      { planets: ["suika", "mikan"], maybe: ["mikan"], extra: 1, open: [0.02, 0.1], sure: [0.35, 0.9], bend: 2.2 },
+    ],
+  },
+  {
+    id: "daifuku",
+    name: "だいふく銀河",
+    lead: "くっつくだいふくで、ひとやすみ。わたあめ雲はブレーキになる。",
+    fresh: ["daifuku", "cloud"],
+    sky: ["#1b1740", "#4a2f68", "#a8618a"],
+    accent: "#ffb7d2",
+    recipes: [
+      { planets: ["daifuku", "mikan"], maybe: ["suika"], extra: 1, open: [0.01, 0.08], sure: [0.32, 0.9], bend: 1.6 },
+      { planets: ["suika", "daifuku"], maybe: ["mikan", "daifuku"], extra: 1, clouds: 1, open: [0.008, 0.08], sure: [0.28, 0.9], use: ["cloud"], bend: 2 },
+      { planets: ["suika", "daifuku", "mikan"], clouds: 2, open: [0.008, 0.07], sure: [0.25, 0.8], use: ["cloud"], bend: 2.4 },
+    ],
+  },
+  {
+    id: "temari",
+    name: "てまり銀河",
+    lead: "てまりは、いきおいのままはねかえる。角度をねらって、ぽーん。",
+    fresh: ["temari"],
+    sky: ["#101a40", "#263b78", "#3f7f97"],
+    accent: "#ff8fab",
+    recipes: [
+      { planets: ["temari"], maybe: ["mikan"], extra: 1, open: [0.01, 0.08], sure: [0.28, 0.9], use: ["bounce"], bend: 0.8 },
+      { planets: ["temari", "temari"], maybe: ["mikan", "daifuku"], extra: 1, open: [0.008, 0.08], sure: [0.24, 0.9], use: ["bounce"], bend: 1.2 },
+      { planets: ["temari", "temari", "suika"], maybe: ["mikan"], extra: 1, open: [0.006, 0.07], sure: [0.2, 0.8], use: ["bounce"], bend: 1.8 },
+    ],
+  },
+  {
+    id: "ume",
+    name: "うめぼし銀河",
+    lead: "うめぼしは球を押しかえす。よけるカーブを、味方につけよう。",
+    fresh: ["ume"],
+    sky: ["#1d1233", "#562348", "#b0474f"],
+    accent: "#ff7b7b",
+    recipes: [
+      { planets: ["ume", "mikan"], maybe: ["mikan"], extra: 1, open: [0.008, 0.08], sure: [0.26, 0.9], bend: 1.6 },
+      { planets: ["ume", "ume", "mikan"], maybe: ["daifuku"], extra: 1, open: [0.006, 0.07], sure: [0.22, 0.8], bend: 2 },
+      { planets: ["ume", "ume", "suika"], maybe: ["temari", "daifuku"], extra: 1, open: [0.005, 0.07], sure: [0.18, 0.8], bend: 2.4 },
+    ],
+  },
+  {
+    id: "tsukimi",
+    name: "お月見銀河",
+    lead: "おだんごの月は、球が飛ぶあいだだけまわる。黒いくろまめには、すいこまれないで。",
+    fresh: ["dango", "mame"],
+    sky: ["#0c1230", "#1f2c5c", "#55618f"],
+    accent: "#ffe08a",
+    recipes: [
+      { planets: ["mikan"], maybe: ["daifuku"], extra: 1, moons: 1, open: [0.008, 0.08], sure: [0.22, 0.9], bend: 1.6 },
+      { planets: ["mikan", "mame"], maybe: ["ume", "daifuku"], extra: 1, moons: 1, open: [0.006, 0.07], sure: [0.18, 0.8], bend: 2 },
+      { planets: ["suika", "mikan", "mame"], maybe: ["daifuku"], extra: 1, moons: 2, open: [0.005, 0.07], sure: [0.16, 0.8], bend: 2.4 },
+    ],
+  },
+  {
+    id: "chikuwa",
+    name: "ちくわ銀河",
+    lead: "ちくわに入ると、もう片方のちくわから飛び出す。ここまでの星が、せいぞろい。",
+    fresh: ["warp"],
+    sky: ["#0f1f33", "#1e4d5c", "#4f8a78"],
+    accent: "#ffd08a",
+    recipes: [
+      { planets: ["suika"], maybe: ["mikan"], extra: 1, warps: 1, open: [0.006, 0.08], sure: [0.22, 0.9], use: ["warp"], bend: 1.4 },
+      { planets: ["suika", "temari"], maybe: ["ume", "daifuku"], extra: 1, warps: 1, open: [0.005, 0.07], sure: [0.16, 0.8], use: ["warp"], bend: 1.8 },
+      { planets: ["suika", "temari", "ume"], maybe: ["daifuku"], extra: 1, clouds: 1, warps: 1, open: [0.004, 0.07], sure: [0.12, 0.8], use: ["warp"], bend: 2.4 },
+    ],
+  },
+];
+
+export const STAGES_PER_CHAPTER = 5;

@@ -1,0 +1,352 @@
+/**
+ * 銀河づくり：種（数字）から、形・金平糖・パーまで自動で作る
+ * =============================================================
+ * 1. 星をでたらめに置く（recipe で、出てくる星とゴールの位置を決める）
+ * 2. solver.ts で1打めをぜんぶ試し、「簡単すぎる・むずかしすぎる・しかけを使わない」ものは捨てて、作りなおす
+ * 3. 1打でゴールに入る軌道のうち、いちばんきれいに曲がるものをえらび、その上に金平糖を3つ置く
+ *    （だから、かならず「1打で金平糖ぜんぶ＋ゴール」の答えが、どの銀河にもある）
+ * 計算はぜんぶ dmath と四則だけなので、同じ種なら、どの端末でも同じ銀河になる。
+ */
+import { ANGLE_STEPS, BODIES, FIELD, STAR_COUNT, type BodyKind } from "./config";
+import { createRng, dcos, dsin, hashSeed, TAU } from "./dmath";
+import { createWorld, fly, teeLie } from "./physics";
+import { countBits, isGoal, parOf, rankCells, scan, sureness, surest, type Work } from "./solver";
+import type { Body, Course, Flight, Point, Shot, Warp } from "./types";
+
+export type Layout = "up" | "cross" | "uturn";
+
+export type Recipe = {
+  /** スタートとゴールのほかに置く星（かならず出すもの） */
+  planets: BodyKind[];
+  /** さらに、この中から extra 個まで足す */
+  maybe?: BodyKind[];
+  extra?: number;
+  clouds?: number;
+  warps?: number;
+  /** まわる月の数（大きい星のまわりをまわる） */
+  moons?: number;
+  layouts?: Layout[];
+  /** 1打で入る打ち方のわりあい（これより多いと簡単すぎ、少ないとむずかしすぎ） */
+  open: [number, number];
+  /** 一筆書き（1打で金平糖ぜんぶ＋ゴール）が、手のぶれに耐えるわりあいの下限と上限 */
+  sure: [number, number];
+  /** 一筆書きの曲がりの下限（ラジアン。3.1 で半周ぶん） */
+  bend?: number;
+  /** 見せ場の軌道がかならず使うもの */
+  use?: ("bounce" | "warp" | "cloud" | "bend")[];
+  /** スタートの星 */
+  start?: BodyKind;
+};
+
+export type Made = {
+  course: Course;
+  /** 一筆書き：1打で金平糖ぜんぶ＋ゴールに入る打ち方 */
+  ace: Shot;
+  /** 一筆書きが、手のぶれに耐えるわりあい */
+  aceSure: number;
+  aceFlight: Flight;
+  /** 1打でゴールに入る打ち方のわりあい */
+  openness: number;
+  /** 金平糖を気にしないで、直接ゴールをねらうときの確かさ */
+  directSure: number;
+  sure2: number;
+  sure3: number;
+  tries: number;
+};
+
+const GAP = 30;
+
+function placeBodies(rng: () => number, recipe: Recipe): { bodies: Body[]; tee: number } | null {
+  const between = (a: number, b: number) => a + (b - a) * rng();
+  const pick = <T,>(list: readonly T[]): T => list[Math.min(list.length - 1, Math.floor(rng() * list.length))]!;
+  const layout = pick(recipe.layouts ?? (["up", "up", "cross", "uturn"] as const));
+  const flip = rng() < 0.5;
+  const fx = (x: number) => (flip ? FIELD.w - x : x);
+
+  const startKind = recipe.start ?? "mikan";
+  const startR = Math.floor(between(24, 32));
+  const homeR = Math.floor(between(BODIES.home.r[0], BODIES.home.r[1] + 1));
+  let start: Point;
+  let home: Point;
+  if (layout === "up") {
+    start = { x: between(70, 290), y: between(478, 512) };
+    home = { x: between(80, 280), y: between(86, 130) };
+  } else if (layout === "cross") {
+    start = { x: fx(between(48, 80)), y: between(430, 510) };
+    home = { x: fx(between(256, 284)), y: between(92, 230) };
+  } else {
+    start = { x: fx(between(56, 90)), y: between(450, 510) };
+    home = { x: fx(between(252, 282)), y: between(400, 478) };
+  }
+  const bodies: Body[] = [
+    { k: startKind, x: Math.floor(start.x), y: Math.floor(start.y), r: startR },
+    { k: "home", x: Math.floor(home.x), y: Math.floor(home.y), r: homeR },
+  ];
+  /** 置くときに空けておく半径（月をもつ星は、月の通り道まで） */
+  const keep: number[] = [startR + 14, homeR + 30];
+
+  const kinds = [...recipe.planets];
+  const extra = Math.floor(rng() * ((recipe.extra ?? 0) + 1));
+  for (let i = 0; i < extra; i += 1) kinds.push(pick(recipe.maybe ?? ["mikan"]));
+  // 大きいものから置く
+  kinds.sort((a, b) => BODIES[b].r[1] - BODIES[a].r[1]);
+  let moons = recipe.moons ?? 0;
+  for (const k of kinds) {
+    const spec = BODIES[k];
+    const r = Math.floor(between(spec.r[0], spec.r[1] + 1));
+    const withMoon = moons > 0 && (k === "suika" || k === "mikan") && r <= 52;
+    const orbit = withMoon ? r + Math.floor(between(34, 50)) : 0;
+    const hold = withMoon ? orbit + 20 : r;
+    let placed = false;
+    for (let tries = 0; tries < 60 && !placed; tries += 1) {
+      const edge = k === "suika" ? r - 6 : hold + 12;
+      const x = Math.floor(between(edge, FIELD.w - edge));
+      const y = Math.floor(between(edge + 10, FIELD.h - edge - 10));
+      let ok = true;
+      for (let i = 0; i < bodies.length && ok; i += 1) {
+        const dx = bodies[i]!.x - x;
+        const dy = bodies[i]!.y - y;
+        const need = keep[i]! + hold + GAP + (k === "mame" || bodies[i]!.k === "mame" ? 26 : 0);
+        if (dx * dx + dy * dy < need * need) ok = false;
+      }
+      if (!ok) continue;
+      bodies.push({ k, x, y, r });
+      keep.push(hold);
+      placed = true;
+      if (withMoon) {
+        moons -= 1;
+        const spin = between(0.9, 1.7) * (rng() < 0.5 ? -1 : 1);
+        bodies.push({ k: "dango", x, y, r: Math.floor(between(13, 17)), orbit: { r: orbit, w: Math.floor(spin * 100) / 100, p: Math.floor(rng() * 628) / 100 } });
+        keep.push(0);
+      }
+    }
+    if (!placed) return null;
+  }
+  if (moons > 0) return null;
+  // 球を置くところ：だいたい銀河のまんなか向き
+  const cx = FIELD.w / 2 - start.x;
+  const cy = FIELD.h * 0.45 - start.y;
+  const len = Math.sqrt(cx * cx + cy * cy);
+  let best = 0;
+  let bestDot = -2;
+  for (let a = 0; a < ANGLE_STEPS; a += 50) {
+    const t = (a / ANGLE_STEPS) * TAU;
+    const d = (dcos(t) * cx + dsin(t) * cy) / len;
+    if (d > bestDot) {
+      bestDot = d;
+      best = a;
+    }
+  }
+  const tee = (best + Math.floor(between(-550, 550)) + ANGLE_STEPS) % ANGLE_STEPS;
+  return { bodies, tee };
+}
+
+function farFromBodies(bodies: readonly Body[], x: number, y: number, need: number): boolean {
+  return bodies.every((b) => {
+    const dx = b.x - x;
+    const dy = b.y - y;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (b.orbit) return Math.abs(d - b.orbit.r) > b.r + need;
+    return d > b.r + need;
+  });
+}
+
+function placeExtras(rng: () => number, recipe: Recipe, bodies: readonly Body[]): { clouds: Course["clouds"]; warps: Warp[] } | null {
+  const between = (a: number, b: number) => a + (b - a) * rng();
+  const clouds: Course["clouds"] = [];
+  for (let i = 0; i < (recipe.clouds ?? 0); i += 1) {
+    let done = false;
+    for (let tries = 0; tries < 60 && !done; tries += 1) {
+      const r = Math.floor(between(34, 48));
+      const x = Math.floor(between(r, FIELD.w - r));
+      const y = Math.floor(between(r + 70, FIELD.h - r - 90));
+      if (!farFromBodies(bodies, x, y, r * 0.72 + 6)) continue;
+      if (clouds.some((c) => (c.x - x) * (c.x - x) + (c.y - y) * (c.y - y) < (c.r + r) * (c.r + r))) continue;
+      clouds.push({ x, y, r });
+      done = true;
+    }
+    if (!done) return null;
+  }
+  const warps: Warp[] = [];
+  for (let i = 0; i < (recipe.warps ?? 0); i += 1) {
+    const ends: Point[] = [];
+    for (let tries = 0; tries < 120 && ends.length < 2; tries += 1) {
+      const x = Math.floor(between(30, FIELD.w - 30));
+      const y = Math.floor(between(40, FIELD.h - 60));
+      if (!farFromBodies(bodies, x, y, 32)) continue;
+      if (clouds.some((c) => (c.x - x) * (c.x - x) + (c.y - y) * (c.y - y) < (c.r + 26) * (c.r + 26))) continue;
+      const others = [...ends, ...warps.flatMap((w) => [{ x: w.ax, y: w.ay }, { x: w.bx, y: w.by }])];
+      if (others.some((o) => (o.x - x) * (o.x - x) + (o.y - y) * (o.y - y) < 130 * 130)) continue;
+      ends.push({ x, y });
+    }
+    if (ends.length < 2) return null;
+    warps.push({ ax: ends[0]!.x, ay: ends[0]!.y, bx: ends[1]!.x, by: ends[1]!.y });
+  }
+  return { clouds, warps };
+}
+
+/** 軌道のみごとさ。よく曲がり、しかけを使い、長すぎず、画面の外に出ないほど高い */
+function beauty(f: Flight, outside: number): number {
+  return Math.min(f.bend, 7) + Math.min(f.bounces, 3) * 0.7 + f.warps * 1.4 - Math.max(0, f.time - 4.5) * 0.8 - outside * 9;
+}
+
+function putStars(course: Course, ace: Shot): { stars: Point[]; outside: number } | null {
+  const w = createWorld(course);
+  const trace = fly(w, teeLie(course), ace, 0, true);
+  let outside = 0;
+  /** 画面の外（予備の余白 10）に出ていたわりあい */
+  for (let i = 0; i < trace.n; i += 1) {
+    const x = trace.xs[i]!;
+    const y = trace.ys[i]!;
+    if (x < -10 || x > FIELD.w + 10 || y < -10 || y > FIELD.h + 10) outside += 1;
+  }
+  outside /= trace.n;
+  const tee = { x: trace.xs[0]!, y: trace.ys[0]! };
+  const fits = (i: number, stars: readonly Point[]): boolean => {
+    const x = trace.xs[i]!;
+    const y = trace.ys[i]!;
+    if (x < 16 || x > FIELD.w - 16 || y < 20 || y > FIELD.h - 20) return false;
+    if (!farFromBodies(course.bodies, x, y, 13)) return false;
+    if ((x - tee.x) * (x - tee.x) + (y - tee.y) * (y - tee.y) < 62 * 62) return false;
+    if (course.warps.some((p) => (p.ax - x) ** 2 + (p.ay - y) ** 2 < 32 * 32 || (p.bx - x) ** 2 + (p.by - y) ** 2 < 32 * 32)) return false;
+    return stars.every((s) => (s.x - x) * (s.x - x) + (s.y - y) * (s.y - y) > 54 * 54);
+  };
+  const stars: Point[] = [];
+  for (let k = 0; k < STAR_COUNT; k += 1) {
+    const want = Math.floor(trace.n * [0.24, 0.53, 0.82][k]!);
+    let found = -1;
+    for (let off = 0; off < trace.n * 0.3 && found < 0; off += 2) {
+      if (want + off < trace.n && fits(want + off, stars)) found = want + off;
+      else if (want - off >= 0 && fits(want - off, stars)) found = want - off;
+    }
+    if (found < 0) return null;
+    stars.push({ x: Math.floor(trace.xs[found]! + 0.5), y: Math.floor(trace.ys[found]! + 0.5) });
+  }
+  return { stars, outside };
+}
+
+const ALL_STARS = (1 << STAR_COUNT) - 1;
+
+/** 1つの種から1回だけ作ってみる。条件に合わなければ null */
+export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omit<Made, "tries"> | null> {
+  const rng = createRng(seed);
+  const base = placeBodies(rng, recipe);
+  if (!base) {
+    yield 0;
+    return null;
+  }
+  const extras = placeExtras(rng, recipe, base.bodies);
+  if (!extras) {
+    yield 0;
+    return null;
+  }
+  const course: Course = { bodies: base.bodies, clouds: extras.clouds, warps: extras.warps, stars: [], tee: base.tee, par: 2 };
+  const world = createWorld(course);
+  const tee = teeLie(course);
+
+  // まず、あらい格子で見込みのないものを捨てる
+  const quick = { goals: 0, shots: 0 };
+  for (let p = 195; p > 0; p -= 26) {
+    for (let a = -840; a <= 840; a += 70) {
+      const f = fly(world, tee, { a: (course.tee + a + ANGLE_STEPS) % ANGLE_STEPS, p });
+      quick.shots += 1;
+      if (isGoal(f)) quick.goals += 1;
+    }
+    yield 25;
+  }
+  if (quick.goals === 0 || quick.goals / quick.shots > recipe.open[1] * 1.8) return null;
+
+  const first = yield* scan(world, tee, fine ? 10 : 20, fine ? 5 : 10);
+  const openness = first.goals / first.shots;
+  if (openness < recipe.open[0] || openness > recipe.open[1]) return null;
+
+  // 一筆書きの候補：しかけを使ってよく曲がるものから順に、金平糖を置いて、ぶれへの強さをはかる
+  const use = recipe.use ?? [];
+  const minBend = recipe.bend ?? 1.5;
+  const byBeauty = rankCells(first, isGoal)
+    .filter(({ flight: f }) => {
+      if (f.time < 1.1 || f.time > 7 || f.bend < minBend) return false;
+      return use.every((u) => (u === "bounce" ? f.bounces > 0 : u === "warp" ? f.warps > 0 : true));
+    })
+    .sort((a, b) => beauty(b.flight, 0) + b.score * 0.25 - beauty(a.flight, 0) - a.score * 0.25 || a.shot.p - b.shot.p || a.shot.a - b.shot.a);
+  const perfect = (f: Flight): boolean => f.end === "goal" && f.stars === ALL_STARS;
+  let ace: { shot: Shot; score: number; course: Course; sure: number } | null = null;
+  let checked = 0;
+  for (const c of byBeauty) {
+    if (checked >= (fine ? 60 : 12)) break;
+    checked += 1;
+    if (use.includes("cloud") && !fly(world, tee, c.shot, 0, true).events.some((e) => e.type === "cloud")) continue;
+    const placed = putStars(course, c.shot);
+    yield 1;
+    if (!placed || placed.outside > 0.1) continue;
+    const withStars: Course = { ...course, stars: placed.stars };
+    const w = createWorld(withStars);
+    if (!perfect(fly(w, tee, c.shot))) continue;
+    const sure = sureness(w, tee, c.shot, perfect);
+    yield 25;
+    if (sure < recipe.sure[0] || sure > recipe.sure[1]) continue;
+    const score = beauty(c.flight, placed.outside) + sure * 3;
+    if (!ace || score > ace.score) ace = { shot: c.shot, score, course: withStars, sure };
+  }
+  if (!ace) return null;
+
+  // 直接ゴールをねらうだけで金平糖がほとんど取れてしまう銀河は、つまらないので捨てる
+  const w = createWorld(ace.course);
+  const direct = yield* surest(w, tee, first, isGoal, fine ? 20 : 5);
+  if (!direct || countBits(fly(w, tee, direct.shot).stars) > 1) return null;
+
+  const grade = yield* parOf(ace.course, fine);
+  return {
+    course: { ...ace.course, par: grade.par },
+    ace: ace.shot,
+    aceSure: ace.sure,
+    aceFlight: fly(w, tee, ace.shot),
+    openness,
+    directSure: direct.sure,
+    sure2: grade.sure2,
+    sure3: grade.sure3,
+  };
+}
+
+/** 条件に合うものができるまで、種を変えて作る */
+export function* makeCourse(seed: number, recipe: Recipe, opts: { fine?: boolean; maxTries?: number } = {}): Work<Made | null> {
+  const max = opts.maxTries ?? 400;
+  for (let i = 0; i < max; i += 1) {
+    const made = yield* tryCourse((seed + Math.imul(i + 1, 0x9e3779b1)) >>> 0, recipe, opts.fine);
+    if (made) return { ...made, tries: i + 1 };
+  }
+  return null;
+}
+
+/* ---------- きょうの銀河・でたらめ銀河 ---------- */
+
+/** 曜日ごとに顔ぶれが変わる（日曜がいちばんにぎやか） */
+export const FREE_RECIPES: { name: string; recipe: Recipe }[] = [
+  { name: "おまつり銀河", recipe: { planets: ["suika", "temari", "ume"], maybe: ["mikan", "daifuku"], extra: 1, warps: 1, open: [0.004, 0.06], sure: [0.12, 0.8], use: ["warp"], bend: 1.6 } },
+  { name: "みかん銀河", recipe: { planets: ["suika", "mikan", "mikan"], maybe: ["daifuku"], extra: 1, open: [0.008, 0.07], sure: [0.2, 0.9], bend: 2.4 } },
+  { name: "てまり銀河", recipe: { planets: ["temari", "temari", "mikan"], maybe: ["suika"], extra: 1, open: [0.006, 0.07], sure: [0.14, 0.8], use: ["bounce"], bend: 1.2 } },
+  { name: "わたあめ銀河", recipe: { planets: ["suika", "daifuku"], maybe: ["mikan", "ume"], extra: 1, clouds: 2, open: [0.006, 0.07], sure: [0.14, 0.9], use: ["cloud"], bend: 2 } },
+  { name: "うめぼし銀河", recipe: { planets: ["ume", "ume", "mikan"], maybe: ["suika", "daifuku"], extra: 1, open: [0.006, 0.07], sure: [0.14, 0.9], bend: 2 } },
+  { name: "ちくわ銀河", recipe: { planets: ["suika", "mikan"], maybe: ["temari", "daifuku"], extra: 1, warps: 1, open: [0.006, 0.07], sure: [0.12, 0.8], use: ["warp"], bend: 1.5 } },
+  { name: "お月見銀河", recipe: { planets: ["mikan", "daifuku"], maybe: ["ume", "mame"], extra: 1, moons: 1, open: [0.006, 0.07], sure: [0.12, 0.8], bend: 1.8 } },
+];
+
+/** 日付（YYYY-MM-DD）の曜日。日曜が 0 */
+export function weekdayOf(date: string): number {
+  const [y = 2026, m = 1, d = 1] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+export function dailySeed(date: string): number {
+  return hashSeed(`galaxy-golf:${date}`);
+}
+
+export function dailyRecipe(date: string): { name: string; recipe: Recipe } {
+  return FREE_RECIPES[weekdayOf(date)]!;
+}
+
+/** 銀河番号（1〜999999）から。番号の下1けたで顔ぶれが決まるわけではなく、番号ごとにばらばら */
+export function numberRecipe(no: number): { name: string; recipe: Recipe; seed: number } {
+  const seed = hashSeed(`galaxy-golf:no:${no}`);
+  return { ...FREE_RECIPES[seed % FREE_RECIPES.length]!, seed };
+}
