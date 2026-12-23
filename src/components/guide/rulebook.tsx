@@ -710,6 +710,16 @@ const GAMES = [
     reward: "スコアの3分の2がコインに",
     tip: "5個目で強化スキル。肉球の道や罠に触れるとコンボが0に。1分ごとにどこかへ壁が出てくるので、ぶつからないように。",
   },
+  {
+    id: "galaxy-golf",
+    name: "まんまる銀河ゴルフ",
+    icon: "/games/galaxy-golf/menu-icon.webp",
+    shot: "/guide/game-galaxy.webp",
+    how: "引っぱってはなすと打つ。星の重力で曲げて、フレブルのまつ「いぬの星」まで",
+    time: "1つの銀河 30秒くらい（30の銀河＋毎日1つ＋銀河番号）",
+    reward: "コインはなし。花丸をためると、新しいボールがとどきます",
+    tip: "スコアは「打った数＋取りのこした金平糖」で、少ないほどいい記録。どの銀河にも、1打で金平糖をぜんぶ取って着く「一筆書き」の打ち方がかならずあります。クリアすると、どう打つとどこへ行くかを色分けした「軌道の地図」がひらき、自分の打ち方を「挑戦状」としてフレンドに送れます。",
+  },
 ] as const;
 
 function GamesChapter() {
@@ -717,7 +727,7 @@ function GamesChapter() {
   return (
     <>
       <Hero title="ミニゲーム" lead="ホームの「ミニゲーム」から。図鑑で育てたスキルが、ゲームで役に立ちます。" art={<Image src="/splash/game-item-catch.webp" alt="" width={92} height={92} />} />
-      <Section kicker="じっさいのプレイ画面" title="5つのゲーム">
+      <Section kicker="じっさいのプレイ画面" title="6つのゲーム">
         <Screens screens={GAMES.map((game) => ({ src: game.shot, title: game.name, text: game.how }))} />
       </Section>
       <Section kicker="くわしく" title="遊びかたと、もらえるもの">

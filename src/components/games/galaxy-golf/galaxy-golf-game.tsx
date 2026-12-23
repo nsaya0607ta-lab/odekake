@@ -1,0 +1,584 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { CHAPTERS, type Chapter, type ChapterId } from "@/lib/games/galaxy-golf/chapters";
+import { decodeChallenge, MAX_GALAXY_NO, type CourseRef } from "@/lib/games/galaxy-golf/code";
+import { createRng } from "@/lib/games/galaxy-golf/dmath";
+import { dailyRecipe, dailySeed, makeCourse, numberRecipe, weekdayOf } from "@/lib/games/galaxy-golf/generator";
+import {
+  BALLS,
+  clearedIn,
+  dailyStreak,
+  emptySave,
+  hanamaruOf,
+  hanamaruTotal,
+  isChapterOpen,
+  MAX_HANAMARU,
+  nextStageId,
+  OPEN_NEXT_AT,
+  parseSave,
+  recordDaily,
+  recordNumber,
+  recordStage,
+  saveKey,
+  stringifySave,
+  type SaveData,
+} from "@/lib/games/galaxy-golf/progress";
+import { playShots, runSliced } from "@/lib/games/galaxy-golf/solver";
+import { findStage, STAGES, type Stage } from "@/lib/games/galaxy-golf/stages";
+import type { Course, Shot } from "@/lib/games/galaxy-golf/types";
+import { lockPageScroll } from "@/lib/scroll-lock";
+import { drawBadges, type BadgeKind } from "./gl";
+import styles from "./galaxy-golf.module.css";
+import { GalaxyPlay, HowToPlay, type FinishReport, type PlayCourse } from "./play";
+import { GalaxyPreview } from "./preview";
+import type { DogPose } from "./scene";
+import { BallPicture, Hanamaru, HanamaruRow, Icon, Sheet } from "./ui";
+
+const FACE: Record<ChapterId, BadgeKind> = { mikan: "mikan", daifuku: "daifuku", temari: "temari", ume: "ume", tsukimi: "dango", chikuwa: "warp" };
+const DAYS = ["日", "月", "火", "水", "木", "金", "土"];
+/** 曜日の顔ぶれ（FREE_RECIPES の順）に似合う空 */
+const DAY_SKY: ChapterId[] = ["chikuwa", "mikan", "temari", "daifuku", "ume", "chikuwa", "tsukimi"];
+
+type Space = { course: Course; ace: Shot };
+type Playing = { key: number; data: PlayCourse; rival: Shot[] | null };
+type Challenge = { ref: CourseRef; shots: Shot[] };
+
+const chapterOf = (id: ChapterId): Chapter => CHAPTERS.find((c) => c.id === id)!;
+
+function stageData(stage: Stage): PlayCourse {
+  const chapter = chapterOf(stage.chapter);
+  const no = STAGES.filter((s) => s.chapter === stage.chapter).indexOf(stage) + 1;
+  return {
+    ref: { kind: "stage", id: stage.id },
+    title: stage.name,
+    sub: `${chapter.name} ${no}`,
+    course: stage.course,
+    ace: stage.ace,
+    song: chapter.id,
+    sky: chapter.sky,
+    accent: chapter.accent,
+    seed: CHAPTERS.indexOf(chapter) * 7 + no,
+    easy: chapter.id === "mikan",
+  };
+}
+
+function freeData(ref: Exclude<CourseRef, { kind: "stage" }>, space: Space): PlayCourse {
+  const chapter = chapterOf(DAY_SKY[ref.kind === "daily" ? weekdayOf(ref.date) : numberRecipe(ref.no).seed % 7]!);
+  const [, m, d] = ref.kind === "daily" ? ref.date.split("-").map(Number) : [];
+  return {
+    ref,
+    title: ref.kind === "daily" ? `${m}月${d}日の銀河` : `銀河 ${ref.no}番`,
+    sub: ref.kind === "daily" ? `きょうの銀河・${dailyRecipe(ref.date).name}` : numberRecipe(ref.no).name,
+    course: space.course,
+    ace: space.ace,
+    song: chapter.id,
+    sky: chapter.sky,
+    accent: chapter.accent,
+    seed: ref.kind === "daily" ? dailySeed(ref.date) % 97 : ref.no % 97,
+    easy: false,
+  };
+}
+
+const spaceKey = (ref: Exclude<CourseRef, { kind: "stage" }>) => (ref.kind === "daily" ? ref.date : `no:${ref.no}`);
+
+/** 作った銀河を覚えておく（同じ番号・同じ日なら、もう一度作らない） */
+const spaces = new Map<string, Space>();
+
+async function makeSpace(ref: Exclude<CourseRef, { kind: "stage" }>, opts: { budgetMs: number; signal: AbortSignal; onProgress?: (n: number) => void }): Promise<Space | null> {
+  const key = spaceKey(ref);
+  const known = spaces.get(key);
+  if (known) return known;
+  const { seed, recipe } = ref.kind === "daily" ? { seed: dailySeed(ref.date), recipe: dailyRecipe(ref.date).recipe } : numberRecipe(ref.no);
+  const made = await runSliced(makeCourse(seed, recipe), opts);
+  if (!made) return null;
+  const space = { course: made.course, ace: made.ace };
+  spaces.set(key, space);
+  return space;
+}
+
+export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId: string; today: string; dogs: Record<DogPose, string>; challengeCode: string | null }) {
+  const [save, setSave] = useState<SaveData>(emptySave);
+  const [ready, setReady] = useState(false);
+  const [playing, setPlaying] = useState<Playing | null>(null);
+  const [making, setMaking] = useState<{ title: string; shots: number } | null>(null);
+  const [todaySpace, setTodaySpace] = useState<Space | null>(() => spaces.get(today) ?? null);
+  const [sheet, setSheet] = useState<"howto" | "letter" | null>(null);
+  const [message, setMessage] = useState("");
+  const [faces, setFaces] = useState<Map<BadgeKind, string>>(new Map());
+  const [challenge, setChallenge] = useState<Challenge | null>(() => (challengeCode ? decodeChallenge(challengeCode) : null));
+  const makingAbort = useRef<AbortController | null>(null);
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
+  useEffect(() => {
+    try {
+      setSave(parseSave(window.localStorage.getItem(saveKey(userId))));
+    } catch {
+      // 保存が使えない設定でも、遊べるようにしておく
+    }
+    setReady(true);
+    setFaces(drawBadges(Object.values(FACE)));
+    if (challengeCode) {
+      if (!decodeChallenge(challengeCode)) setMessage("この挑戦状は読めませんでした。リンクがとちゅうで切れていないか、たしかめてください。");
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+    return () => makingAbort.current?.abort();
+  }, [userId, challengeCode]);
+
+  const update = useCallback(
+    (change: (s: SaveData) => SaveData) => {
+      const next = change(saveRef.current);
+      saveRef.current = next;
+      setSave(next);
+      try {
+        window.localStorage.setItem(saveKey(userId), stringifySave(next));
+      } catch {
+        // 容量がいっぱいなど。今回の遊びはそのまま続けられる
+      }
+    },
+    [userId],
+  );
+
+  // きょうの銀河は、ロビーにいるあいだに少しずつ作っておく（押したらすぐ始まる）
+  const inPlay = playing !== null;
+  useEffect(() => {
+    if (todaySpace || inPlay) return;
+    const abort = new AbortController();
+    const timer = window.setTimeout(async () => {
+      const space = await makeSpace({ kind: "daily", date: today }, { budgetMs: 5, signal: abort.signal });
+      if (space && !abort.signal.aborted) setTodaySpace(space);
+    }, 700);
+    return () => {
+      window.clearTimeout(timer);
+      abort.abort();
+    };
+  }, [today, todaySpace, inPlay]);
+
+  useEffect(() => (inPlay ? lockPageScroll() : undefined), [inPlay]);
+
+  const launch = useCallback((data: PlayCourse, rival: Shot[] | null) => {
+    setMessage("");
+    setPlaying((old) => ({ key: (old?.key ?? 0) + 1, data, rival }));
+  }, []);
+
+  const openRef = useCallback(
+    async (ref: CourseRef, rival: Shot[] | null) => {
+      if (ref.kind === "stage") {
+        const stage = findStage(ref.id);
+        if (stage) launch(stageData(stage), rival);
+        else setMessage("その銀河は見つかりませんでした。");
+        return;
+      }
+      if (ref.kind === "daily" && ref.date > today) {
+        setMessage("まだ来ていない日の銀河です。その日になったら、また読んでください。");
+        return;
+      }
+      makingAbort.current?.abort();
+      const abort = new AbortController();
+      makingAbort.current = abort;
+      const title = ref.kind === "daily" ? "きょうの銀河" : `銀河 ${ref.no}番`;
+      const timer = window.setTimeout(() => setMaking({ title, shots: 0 }), 120);
+      const space = await makeSpace(ref, { budgetMs: 14, signal: abort.signal, onProgress: (shots) => setMaking((m) => (m ? { ...m, shots } : m)) });
+      window.clearTimeout(timer);
+      if (abort.signal.aborted) return;
+      setMaking(null);
+      if (!space) {
+        setMessage("この銀河はうまく作れませんでした。ほかの番号をためしてください。");
+        return;
+      }
+      launch(freeData(ref, space), rival);
+    },
+    [launch, today],
+  );
+
+  const finish = useCallback(
+    (data: PlayCourse, rec: { score: number; shots: Shot[] }): FinishReport => {
+      const before = saveRef.current;
+      const { ref } = data;
+      const par = data.course.par;
+      const news: string[] = [];
+      let old: number | undefined;
+      let next: FinishReport["next"] = null;
+      if (ref.kind === "stage") {
+        old = before.best[ref.id]?.score;
+        update((s) => recordStage(s, ref.id, rec));
+        const after = saveRef.current;
+        CHAPTERS.forEach((c, i) => {
+          if (!isChapterOpen(before, i) && isChapterOpen(after, i)) news.push(`「${c.name}」への道がひらけた！`);
+        });
+        const was = hanamaruTotal(before);
+        const now = hanamaruTotal(after);
+        for (const b of BALLS) if (b.need > was && b.need <= now) news.push(`花丸${b.need}こ！ ボール「${b.name}」がとどいた`);
+        const index = STAGES.findIndex((s) => s.id === ref.id);
+        const follow = STAGES[index + 1];
+        if (follow && isChapterOpen(after, CHAPTERS.findIndex((c) => c.id === follow.chapter))) {
+          next = { label: follow.chapter === STAGES[index]!.chapter ? "つぎの銀河へ" : `${chapterOf(follow.chapter).name}へ`, go: () => launch(stageData(follow), null) };
+        } else if (!follow && STAGES.every((s) => after.best[s.id])) news.push("30の銀河をぜんぶクリア！ おめでとう！");
+      } else if (ref.kind === "daily") {
+        old = before.daily[ref.date]?.score;
+        // 前の日の銀河は遊べるけれど、連続の記録には入れない
+        if (ref.date === today) {
+          update((s) => recordDaily(s, ref.date, { ...rec, par }));
+          const streak = dailyStreak(saveRef.current, today);
+          if (old === undefined && streak > 1) news.push(`きょうの銀河、${streak}日れんぞく！`);
+        }
+      } else {
+        old = before.numbers[String(ref.no)]?.score;
+        update((s) => recordNumber(s, ref.no, { ...rec, par }));
+        next = { label: "べつの銀河へ", go: () => void openRef({ kind: "number", no: randomNo() }, null) };
+      }
+      return { isBest: old === undefined || rec.score < old, news, next };
+    },
+    [launch, openRef, today, update],
+  );
+
+  const bestOf = (ref: CourseRef): number | undefined => (ref.kind === "stage" ? save.best[ref.id] : ref.kind === "daily" ? save.daily[ref.date] : save.numbers[String(ref.no)])?.score;
+
+  const exit = useCallback(() => setPlaying(null), []);
+  const onSeen = useCallback((kinds: string[]) => update((s) => ({ ...s, seen: [...new Set([...s.seen, ...kinds])] })), [update]);
+  const onStroke = useCallback(() => update((s) => ({ ...s, strokes: s.strokes + 1 })), [update]);
+  const onFinish = useCallback((rec: { score: number; shots: Shot[] }) => finish(playing!.data, rec), [finish, playing]);
+
+  return (
+    <>
+      <main className={styles.lobby} inert={inPlay}>
+        <Lobby
+          save={save}
+          ready={ready}
+          today={today}
+          todaySpace={todaySpace}
+          faces={faces}
+          message={message}
+          challenge={challenge}
+          onDismissChallenge={() => setChallenge(null)}
+          onOpen={openRef}
+          onBall={(ball) => update((s) => ({ ...s, ball }))}
+          onSheet={setSheet}
+          covered={inPlay}
+        />
+      </main>
+      {playing ? (
+        <GalaxyPlay
+          key={playing.key}
+          data={playing.data}
+          ball={save.ball}
+          best={bestOf(playing.data.ref)}
+          seen={save.seen}
+          rival={playing.rival}
+          dogs={dogs}
+          showHowTo={!save.seen.includes("howto")}
+          onSeen={onSeen}
+          onStroke={onStroke}
+          onFinish={onFinish}
+          onExit={exit}
+        />
+      ) : null}
+      {making ? (
+        <div className={styles.making} role="status">
+          <div>
+            <span className={styles.makingSpin} aria-hidden="true" />
+            <b>{making.title}をつくっています</b>
+            <p>
+              一筆書きができる星のならびをさがして、
+              <br />
+              <strong>{making.shots.toLocaleString("ja-JP")}通り</strong>の打ち方をためしました
+            </p>
+            <button
+              type="button"
+              className={styles.ghostButton}
+              onClick={() => {
+                makingAbort.current?.abort();
+                setMaking(null);
+              }}
+            >
+              やめる
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {sheet === "howto" ? (
+        <Sheet title="あそびかた" onClose={() => setSheet(null)}>
+          <HowToPlay />
+          <ul className={styles.notes}>
+            <li>銀河の時計は、球が飛んでいるあいだだけ進みます。回っている月は、打つまでじっと待っていてくれます。</li>
+            <li>すいこまれた・まいごになったときは、もとの場所から打ちなおし。打った数はふえます。</li>
+            <li>花丸は、クリアで1つ、パー以内で2つ、スコア1で3つ。花丸をためると、新しいボールがとどきます。</li>
+            <li>飛んでいるあいだ、画面を押しつづけると早送りになります。</li>
+            <li>記録はこの端末に保存されます。</li>
+          </ul>
+        </Sheet>
+      ) : null}
+      {sheet === "letter" ? (
+        <LetterSheet
+          onClose={() => setSheet(null)}
+          onRead={(c) => {
+            setSheet(null);
+            setChallenge(c);
+            window.scrollTo({ top: 0 });
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function randomNo(): number {
+  return 1 + Math.floor(createRng(Math.floor(Math.random() * 2 ** 32))() * MAX_GALAXY_NO);
+}
+
+function Lobby({
+  save,
+  ready,
+  today,
+  todaySpace,
+  faces,
+  message,
+  challenge,
+  onDismissChallenge,
+  onOpen,
+  onBall,
+  onSheet,
+  covered,
+}: {
+  save: SaveData;
+  ready: boolean;
+  today: string;
+  todaySpace: Space | null;
+  faces: Map<BadgeKind, string>;
+  message: string;
+  challenge: Challenge | null;
+  onDismissChallenge: () => void;
+  onOpen: (ref: CourseRef, rival: Shot[] | null) => void;
+  onBall: (id: SaveData["ball"]) => void;
+  onSheet: (s: "howto" | "letter") => void;
+  /** 遊んでいる間は、うしろの見本の絵を止める（画面の資源をゆずる） */
+  covered: boolean;
+}) {
+  const [no, setNo] = useState("");
+  const total = hanamaruTotal(save);
+  const next = findStage(nextStageId(save))!;
+  const nextData = useMemo(() => stageData(next), [next]);
+  const started = Object.keys(save.best).length > 0;
+  const todayBest = save.daily[today];
+  const streak = dailyStreak(save, today);
+  const daySky = chapterOf(DAY_SKY[weekdayOf(today)]!);
+  const [, month, day] = today.split("-").map(Number);
+  const number = /^\d{1,6}$/.test(no) && Number(no) >= 1 ? Number(no) : null;
+
+  return (
+    <div className={styles.lobbyInner}>
+      <header className={styles.lobbyHead}>
+        <Link href="/games" className={styles.roundButton} aria-label="ミニゲームにもどる">
+          <Icon name="back" />
+        </Link>
+        <span className={styles.total} aria-label={`花丸 ${total}こ。ぜんぶで${MAX_HANAMARU}こ`}>
+          <Hanamaru on />
+          <b>{ready ? total : "–"}</b>
+          <small>／{MAX_HANAMARU}</small>
+        </span>
+        <button type="button" className={styles.textButton} onClick={() => onSheet("howto")}>
+          あそびかた
+        </button>
+      </header>
+
+      <div className={styles.logo}>
+        <h1>
+          <span>まんまる</span>
+          <span>銀河ゴルフ</span>
+        </h1>
+        <p>星の重力で曲がる球を、フレブルのまつ「いぬの星」まで。</p>
+      </div>
+
+      {message ? <p className={styles.message} role="alert">{message}</p> : null}
+      {challenge ? <ChallengeCard challenge={challenge} today={today} onOpen={onOpen} onDismiss={onDismissChallenge} /> : null}
+
+      <button type="button" className={styles.hero} disabled={!ready} onClick={() => onOpen({ kind: "stage", id: next.id }, null)}>
+        {covered ? <span className={styles.heroPicture} /> : <GalaxyPreview course={next.course} sky={nextData.sky} accent={nextData.accent} seed={nextData.seed} w={360} h={290} ball={save.ball} fit="right" className={styles.heroPicture} />}
+        <span className={styles.heroText}>
+          <small>{nextData.sub}</small>
+          <b>{next.name}</b>
+        </span>
+        <span className={styles.heroGo}>{started ? "つづきから" : "はじめる"}</span>
+      </button>
+
+      <button type="button" className={styles.daily} style={{ "--sky-0": daySky.sky[0], "--sky-1": daySky.sky[1], "--sky-2": daySky.sky[2] } as CSSProperties} disabled={!ready} onClick={() => onOpen({ kind: "daily", date: today }, null)}>
+        <span className={styles.dailyDate}>
+          <small>{month}月</small>
+          <b>{day}</b>
+          <small>{DAYS[weekdayOf(today)]}曜日</small>
+        </span>
+        <span className={styles.dailyText}>
+          <b>きょうの銀河</b>
+          <span>{dailyRecipe(today).name}（みんな共通）</span>
+          <span className={styles.dailyState}>
+            {todayBest ? (
+              <>
+                <HanamaruRow count={hanamaruOf(todayBest.score, todayBest.par)} />
+                スコア{todayBest.score}
+              </>
+            ) : (
+              "まだ遊んでいません"
+            )}
+            {streak > 1 ? <em>{streak}日れんぞく</em> : null}
+          </span>
+        </span>
+        <span className={styles.dailyPicture}>
+          {todaySpace && !covered ? <GalaxyPreview course={todaySpace.course} sky={daySky.sky} accent={daySky.accent} seed={dailySeed(today) % 97} w={84} h={124} /> : <i>？</i>}
+        </span>
+      </button>
+
+      <section className={styles.chapters} aria-label="30の銀河">
+        <h2>30の銀河</h2>
+        {CHAPTERS.map((chapter, index) => {
+          const open = isChapterOpen(save, index);
+          const stages = STAGES.filter((s) => s.chapter === chapter.id);
+          const prev = CHAPTERS[index - 1];
+          const need = prev ? OPEN_NEXT_AT - clearedIn(save, prev.id) : 0;
+          return (
+            <article key={chapter.id} className={styles.chapter} data-open={open ? "yes" : ""} style={{ "--accent": chapter.accent, "--sky-0": chapter.sky[0], "--sky-1": chapter.sky[1], "--sky-2": chapter.sky[2] } as CSSProperties}>
+              <div className={styles.chapterHead}>
+                <span className={styles.chapterFace}>
+                  {/* eslint-disable-next-line @next/next/no-img-element -- その場で描いた絵（data URL） */}
+                  {faces.get(FACE[chapter.id]) ? <img src={faces.get(FACE[chapter.id])} alt="" /> : null}
+                </span>
+                <span>
+                  <h3>{chapter.name}</h3>
+                  <p>{open ? chapter.lead : `${prev!.name}を、あと${need}つクリアするとひらく`}</p>
+                </span>
+              </div>
+              {open ? (
+                <ol className={styles.stages}>
+                  {stages.map((s, i) => {
+                    const best = save.best[s.id];
+                    return (
+                      <li key={s.id}>
+                        <button type="button" disabled={!ready} onClick={() => onOpen({ kind: "stage", id: s.id }, null)} data-next={s.id === next.id ? "yes" : ""} aria-label={`${chapter.name} ${i + 1}、${s.name}${best ? `。ベストスコア${best.score}` : "。まだクリアしていません"}`}>
+                          <b>{i + 1}</b>
+                          <HanamaruRow count={hanamaruOf(best?.score, s.course.par)} label={false} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              ) : null}
+            </article>
+          );
+        })}
+      </section>
+
+      <section className={styles.panel} aria-labelledby="gg-number">
+        <h2 id="gg-number">銀河番号</h2>
+        <p>1〜999999 の番号ひとつに、銀河がひとつ。友だちと同じ番号を入れれば、同じ銀河で遊べます。</p>
+        <form
+          className={styles.numberForm}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (number) onOpen({ kind: "number", no: number }, null);
+          }}
+        >
+          <input value={no} onChange={(e) => setNo(e.target.value.replace(/[０-９]/g, (c) => String(c.charCodeAt(0) - 0xff10)).replace(/\D/g, "").slice(0, 6))} inputMode="numeric" placeholder="すきな数字" aria-label="銀河番号（1から999999）" />
+          <button type="submit" className={styles.mainButton} disabled={!number || !ready}>
+            行く
+          </button>
+          <button type="button" className={styles.subButton} disabled={!ready} onClick={() => onOpen({ kind: "number", no: randomNo() }, null)}>
+            おまかせ
+          </button>
+        </form>
+        {Object.keys(save.numbers).length ? (
+          <ul className={styles.visited} aria-label="行ったことのある銀河">
+            {Object.entries(save.numbers).slice(0, 12).map(([n, r]) => (
+              <li key={n}>
+                <button type="button" onClick={() => onOpen({ kind: "number", no: Number(n) }, null)}>
+                  {n}番<small>スコア{r.score}</small>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </section>
+
+      <section className={styles.panel} aria-labelledby="gg-balls">
+        <h2 id="gg-balls">ボール</h2>
+        <p>花丸をためると、とどきます。飛びかたは、どれも同じ。</p>
+        <ul className={styles.balls}>
+          {BALLS.map((b) => {
+            const have = total >= b.need;
+            return (
+              <li key={b.id}>
+                <button type="button" disabled={!have} aria-pressed={save.ball === b.id} onClick={() => onBall(b.id)}>
+                  <span className={styles.ballPicture}>
+                    <BallPicture id={b.id} size={52} />
+                  </span>
+                  <b>{have ? b.name : "？？？"}</b>
+                  <small>{have ? b.lead : `花丸${b.need}こ`}</small>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      <section className={styles.panel} aria-labelledby="gg-letter">
+        <h2 id="gg-letter">挑戦状</h2>
+        <p>クリアしたあとに「挑戦状」を押すと、その銀河と、あなたの打ち方を送れます。とどいたリンクは、ここでも読めます。</p>
+        <button type="button" className={styles.subButton} onClick={() => onSheet("letter")}>
+          とどいた挑戦状を読む
+        </button>
+      </section>
+    </div>
+  );
+}
+
+function ChallengeCard({ challenge, today, onOpen, onDismiss }: { challenge: Challenge; today: string; onOpen: (ref: CourseRef, rival: Shot[] | null) => void; onDismiss: () => void }) {
+  const { ref, shots } = challenge;
+  const stage = ref.kind === "stage" ? findStage(ref.id) : null;
+  const title = ref.kind === "stage" ? stage?.name : ref.kind === "daily" ? (ref.date === today ? "きょうの銀河" : `${Number(ref.date.slice(5, 7))}月${Number(ref.date.slice(8, 10))}日の銀河`) : `銀河 ${ref.no}番`;
+  if (!title) return <p className={styles.message}>この挑戦状の銀河は、見つかりませんでした。</p>;
+  const score = stage ? playShots(stage.course, shots).score : null;
+  return (
+    <section className={styles.letter} aria-label="とどいた挑戦状">
+      <button type="button" className={styles.closeButton} onClick={onDismiss} aria-label="挑戦状をしまう">
+        <Icon name="close" />
+      </button>
+      <small>挑戦状がとどいています</small>
+      <b>{title}</b>
+      <p>{score !== null ? `あいてのスコアは ${score}。これより少なく行けたら勝ち！` : `あいては ${shots.length}打で到着。クリアすると、勝ち負けが出ます。`}</p>
+      <button type="button" className={styles.mainButton} onClick={() => onOpen(ref, shots)}>
+        うけて立つ
+      </button>
+    </section>
+  );
+}
+
+function LetterSheet({ onClose, onRead }: { onClose: () => void; onRead: (c: Challenge) => void }) {
+  const [text, setText] = useState("");
+  const [bad, setBad] = useState(false);
+  const read = () => {
+    const code = /[?&]c=([\w.-]+)/.exec(text)?.[1] ?? /([sdn]\.[\w-]+\.[0-9a-z]+)/.exec(text)?.[1] ?? "";
+    const c = decodeChallenge(code);
+    if (c) onRead(c);
+    else setBad(true);
+  };
+  return (
+    <Sheet title="挑戦状を読む" onClose={onClose}>
+      <p className={styles.sheetText}>とどいた文章かリンクを、そのままはりつけてください。</p>
+      <textarea
+        className={styles.letterInput}
+        rows={4}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setBad(false);
+        }}
+        aria-label="とどいた挑戦状"
+        aria-invalid={bad}
+      />
+      {bad ? <p className={styles.sheetNote} role="alert">読めませんでした。リンクが、とちゅうで切れていないか見てみてください。</p> : null}
+      <button type="button" className={styles.mainButton} disabled={!text.trim()} onClick={read}>
+        ひらく
+      </button>
+    </Sheet>
+  );
+}
