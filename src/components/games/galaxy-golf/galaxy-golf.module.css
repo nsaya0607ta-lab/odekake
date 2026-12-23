@@ -260,6 +260,20 @@
   color: #fff;
 }
 
+.rateTag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 214, 130, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(255, 214, 130, 0.65);
+  color: #ffe3a3;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 900;
+  line-height: 1.5;
+}
+
 .hardTag {
   display: inline-block;
   margin-right: 6px;
@@ -459,7 +473,23 @@
   gap: 10px;
 }
 
+.chapters > h2 span {
+  color: #ffdf9a;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.chapters > h2 b {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
 .chapters > h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 12px;
   margin: 6px 2px 0;
   font-size: 18px;
   font-weight: 900;
@@ -528,7 +558,7 @@
   align-content: center;
   gap: 2px;
   width: 100%;
-  min-height: 60px;
+  min-height: 72px;
   border: 0;
   border-radius: 18px;
   background: var(--cream);
@@ -546,6 +576,19 @@
 
 .stages .hanamaruRow {
   font-size: 16px;
+}
+
+.stages button small {
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.stages button small[data-best="yes"] {
+  color: #b3261e;
+  font-weight: 900;
 }
 
 .stages button[data-next="yes"] {
@@ -809,7 +852,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 12px;
   width: fit-content;
   margin: 6px auto 0;
   padding: 4px 14px 5px;
@@ -818,15 +861,6 @@
   color: var(--ink);
   font-variant-numeric: tabular-nums;
   box-shadow: 0 6px 18px rgba(8, 8, 34, 0.35);
-}
-
-.score i {
-  align-self: end;
-  padding-bottom: 3px;
-  color: var(--ink-soft);
-  font-size: 14px;
-  font-style: normal;
-  font-weight: 900;
 }
 
 .scorePart {
@@ -846,9 +880,24 @@
   font-weight: 900;
 }
 
+.scoreTotal {
+  min-width: 84px;
+}
+
 .scoreTotal b {
   color: var(--red);
   font-size: 23px;
+  animation: pointsPop 0.28s ease-out;
+}
+
+.scoreTotal b small {
+  margin-left: 1px;
+  color: var(--red);
+  font-size: 11px;
+}
+
+@keyframes pointsPop {
+  from { transform: scale(1.28); }
 }
 
 .konpeitoRow {
@@ -1120,14 +1169,13 @@
 }
 
 .resultNumber small {
-  color: var(--ink-soft);
-  font-size: 11px;
-  font-weight: 800;
+  margin-left: 2px;
+  font-size: 13px;
 }
 
 .resultNumber b {
   color: var(--red);
-  font-size: 40px;
+  font-size: 32px;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
 }
@@ -1140,6 +1188,36 @@
   font-size: 10px;
   font-style: normal;
   font-weight: 900;
+}
+
+.breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.breakdown li {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #f3e6c8;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.6;
+}
+
+.breakdown b {
+  margin-left: 4px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.breakdown li[data-rate="yes"] {
+  background: #2f2a68;
+  color: #ffe3a3;
 }
 
 .versus,
@@ -1658,6 +1736,7 @@
   .result,
   .sheet,
   .resultStamps span[data-on="yes"],
+  .scoreTotal b,
   .coachHand,
   .coachLine {
     animation: none;

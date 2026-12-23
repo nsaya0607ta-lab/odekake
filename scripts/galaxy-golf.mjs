@@ -5,7 +5,7 @@
  * 本番と同じ物理・解析・銀河づくり（src/lib/games/galaxy-golf/*.ts）を、Node でそのまま動かす。
  *
  *   node scripts/galaxy-golf.mjs verify [難易度]          … 全部のステージの答え・パー・決まりごとを確かめる（数字を変えたら必ず）
- *   node scripts/galaxy-golf.mjs human [人数(40)] [難易度] … 手がぶれるボットに遊ばせて、ステージごとの平均スコアを出す
+ *   node scripts/galaxy-golf.mjs human [人数(40)] [難易度] … 手がぶれるボットに遊ばせて、ステージごとの平均の手数と点数を出す
  *   node scripts/galaxy-golf.mjs daily [日数(60)] [難易度] … きょうの銀河が、かならず作れるか・どれくらい計算するか
  *   node scripts/galaxy-golf.mjs search <章> <段> [個数(12)] [出力.html] [種のはじめ] … ステージの候補をさがして、絵の一覧を書き出す
  *        章は chapters.ts の id（むずかしいは h-mikan のように h- をつける）、段は recipes の番号
@@ -48,6 +48,7 @@ const P = await load("physics.ts");
 const S = await load("solver.ts");
 const G = await load("generator.ts");
 const CH = await load("chapters.ts");
+const PT = await load("points.ts");
 
 const [cmd = "verify", ...args] = isMainThread ? process.argv.slice(2) : workerData.argv;
 
@@ -116,7 +117,7 @@ if (cmd === "search") {
     const m = S.runNow(G.makeCourse(seed, recipe, { fine: true, maxTries: 3000 }));
     if (!m) continue;
     html += drawCourse(m.course, m.ace, `#${from + i} P${m.course.par} 開${(m.openness * 100).toFixed(1)} 直${m.directSure.toFixed(2)} 筆${m.aceSure.toFixed(2)}`);
-    console.log(JSON.stringify({ id: `${args[0]}:${args[1]}:${from + i}`, ace: m.ace, sure: Number(m.aceSure.toFixed(3)), course: m.course }));
+    console.log(JSON.stringify({ id: `${args[0]}:${args[1]}:${from + i}`, ace: m.ace, sure: Number(m.aceSure.toFixed(3)), rate: PT.rateOf(hard ? "hard" : "normal", { ...m, aceSure: Number(m.aceSure.toFixed(3)) }), course: m.course }));
   }
   writeFileSync(out, page(html));
   process.exit(0);
@@ -127,6 +128,7 @@ const only = args.find((a) => a === "normal" || a === "hard");
 const LEVELS = only ? [only] : ["normal", "hard"];
 /** verify hume・human 12 mikan のように、id のはじめを書くと、その章だけ */
 const part = args.find((a) => /^h?(?:mikan|daifuku|temari|ume|tsukimi|chikuwa)/.test(a));
+const EVERY = [...T.stagesOf("normal"), ...T.stagesOf("hard")];
 const STAGES = LEVELS.flatMap((level) => T.stagesOf(level)).filter((s) => !part || s.id.startsWith(part));
 const label = (i) => `${T.levelOf(STAGES[i].id) === "hard" ? "むずかしい" : ""}${CH.CHAPTERS.find((c) => c.id === STAGES[i].chapter)?.name ?? "？"}${STAGES[i].id.slice(-1)}「${STAGES[i].name}」`;
 
@@ -143,7 +145,7 @@ function verifyStage(i) {
   if (course.bodies.filter((b) => b.k === "home").length !== 1) bad.push("ゴールが1つでない");
   if (course.stars.length !== C.STAR_COUNT) bad.push(`金平糖が${C.STAR_COUNT}つでない`);
   const played = S.playShots(course, [stage.ace]);
-  if (!played.ok || played.score !== 1) bad.push(`一筆書きがスコア1にならない（${JSON.stringify(played)}）`);
+  if (!played.ok || played.score !== 1) bad.push(`一筆書きが手数1にならない（${JSON.stringify(played)}）`);
   const w = P.createWorld(course);
   const tee = P.teeLie(course);
   // 記録つきと記録なしで、同じ結末になるか
@@ -165,6 +167,8 @@ function verifyStage(i) {
   }
   const grade = S.runNow(S.parOf(course, true));
   if (grade.par !== course.par) bad.push(`パーが ${course.par}、計算では ${grade.par}`);
+  const rate = PT.rateOf(T.levelOf(stage.id), { aceSure: stage.aceSure, sure2: grade.sure2, sure3: grade.sure3 });
+  if (rate !== stage.rate) bad.push(`難しさ（rate）が ${stage.rate}、計算では ${rate}`);
   return bad;
 }
 
@@ -188,8 +192,8 @@ async function verifyCodes() {
   let save = R.emptySave();
   all.forEach((s, i) => (save = R.recordStage(save, s.id, { score: 1 + (i % 5), shots: [s.ace] })));
   save = R.recordStage(save, all[1].id, { score: 9, shots: [all[1].ace] });
-  if (save.best[all[1].id].score !== 2) bad.push("わるいスコアで、ベストが上書きされる");
-  for (const level of ["normal", "hard"]) save = R.recordNumber(R.recordDaily(save, "2026-12-24", { score: 2, shots: [shot(), shot()], par: 3 }, level), 42, { score: 3, shots: [shot()], par: 2 }, level);
+  if (save.best[all[1].id].score !== 2) bad.push("わるい記録で、ベストが上書きされる");
+  for (const level of ["normal", "hard"]) save = R.recordNumber(R.recordDaily(save, "2026-12-24", { score: 2, shots: [shot(), shot()], par: 3, rate: 2.4 }, level), 42, { score: 3, shots: [shot()], par: 2, rate: 1.7 }, level);
   save = { ...save, ball: "bidama", level: "hard", seen: ["howto"], strokes: 12 };
   if (JSON.stringify(R.parseSave(R.stringifySave(save))) !== JSON.stringify(save)) bad.push("記録が元にもどらない");
   for (const text of [null, "", "{", "[]", "null", '{"v":2}', '{"v":1,"best":[],"daily":7,"seen":{},"strokes":"9"}', '{"v":1,"best":{"mikan-1":{"s":0,"k":"0000"},"nai-1":{"s":1,"k":"0000"}},"ball":"tsuki"}']) {
@@ -197,8 +201,21 @@ async function verifyCodes() {
   }
   // 「むずかしい」ができる前の記録も、そのまま読める
   const old = R.parseSave('{"v":1,"best":{"mikan-1":{"s":1,"k":"0000"}},"daily":{"2026-12-24":{"s":2,"k":"0000","p":3}},"numbers":{"7":{"s":3,"k":"0000","p":2}},"ball":"tennis","seen":["howto"],"strokes":5}');
-  if (old.best["mikan-1"]?.score !== 1 || !old.daily["2026-12-24"] || !old.numbers["7"] || old.level !== "normal" || old.strokes !== 5) bad.push("前の形の記録が読めない");
+  if (old.best["mikan-1"]?.score !== 1 || !old.daily["2026-12-24"] || !old.numbers["7"] || old.daily["2026-12-24"].rate !== undefined || old.level !== "normal" || old.strokes !== 5) bad.push("前の形の記録が読めない");
   if (R.dailyStreak({ ...R.emptySave(), daily: { "2026-12-31": {} }, hardDaily: { "2027-01-01": {} } }, "2027-01-02") !== 2) bad.push("れんぞく日数が年をまたげない");
+  // 点数：手数が少ないほど高い（最低点になるまで）。内わけをたすと、ちょうどその点になる
+  if (PT.KONPEITO_POINTS !== PT.STROKE_COST) bad.push("金平糖1つと1打の点がちがう（点の順番と、手数の順番がずれる）");
+  for (const s of all) for (let n = 1; n < 40; n += 1) {
+    const [a, b] = [PT.pointsOf(n, s.rate), PT.pointsOf(n + 1, s.rate)];
+    if (!Number.isInteger(a) || a % 10 !== 0 || (b >= a && a > Math.round(PT.LEAST_POINTS * s.rate)) || b > a || b < PT.LEAST_POINTS) bad.push(`${s.id} の点数がおかしい（手数${n}：${a}点、手数${n + 1}：${b}点）`);
+  }
+  for (let strokes = 1; strokes < 30; strokes += 1) for (let got = 0; got <= C.STAR_COUNT; got += 1) {
+    const ace = strokes === 1 && got === C.STAR_COUNT ? PT.ACE_BONUS : 0;
+    const sum = Math.max(PT.LEAST_POINTS, PT.GOAL_POINTS + got * PT.KONPEITO_POINTS + ace - (strokes - 1) * PT.STROKE_COST);
+    if (sum !== PT.pointsOf(strokes + C.STAR_COUNT - got, 1)) bad.push(`点の内わけが合わない（${strokes}打・金平糖${got}）`);
+  }
+  const top = (level) => T.stagesOf(level).map((s) => s.rate);
+  if (Math.min(...top("hard")) <= Math.max(...top("normal"))) bad.push("むずかしいの難しさが、ふつうより小さいステージがある");
   for (const b of R.BALLS) if (b.need > R.MAX_HANAMARU) bad.push(`ボール「${b.name}」がとどかない`);
   return bad;
 }
@@ -230,7 +247,7 @@ if (cmd === "verify") {
     if (i >= each && s.course.par < 3) bad.push(`${s.id}「${s.name}」 むずかしいのに、パーが ${s.course.par}`);
   });
   for (const msg of bad) console.log(`✗ ${msg}`);
-  console.log(bad.length ? `${bad.length}件の問題があります` : `✓ ${STAGES.length}ステージぜんぶ、一筆書き（スコア1）の答えあり・行き止まりなし・計算の一致を確認`);
+  console.log(bad.length ? `${bad.length}件の問題があります` : `✓ ${STAGES.length}ステージぜんぶ、一筆書きの答えあり・点数の決まりどおり・行き止まりなし・計算の一致を確認`);
   process.exit(bad.length ? 1 : 0);
 }
 
@@ -277,18 +294,19 @@ if (cmd === "human") {
     const stage = STAGES[i];
     const cache = new Map();
     return Object.entries(PEOPLE).map(([label, who]) => {
-      const rng = M.createRng(i * 1000 + 7);
+      // 種は、しぼりこみに関係なくステージごとに決める（片方だけ回しても、同じ数字になる）
+      const rng = M.createRng(EVERY.indexOf(stage) * 1000 + 7);
       const runs = Array.from({ length: n }, () => playHuman(stage, who, rng, cache));
       const rate = (ok) => Math.round((runs.filter(ok).length / n) * 100);
-      return { label, avg: runs.reduce((s, r) => s + r.score, 0) / n, one: rate((r) => r.score === 1), par: rate((r) => r.score <= stage.course.par) };
+      return { label, avg: runs.reduce((s, r) => s + r.score, 0) / n, pts: runs.reduce((s, r) => s + PT.pointsOf(r.score, stage.rate), 0) / n, one: rate((r) => r.score === 1), par: rate((r) => r.score <= stage.course.par) };
     });
   });
-  console.log(`スコア（打った数＋とりのこし）の平均・${n}人ずつ　＊は1（一筆書き）を出した人のわりあい`);
-  rows.forEach((cols, i) => console.log(`${label(i).padEnd(20, "　")} P${STAGES[i].course.par} 筆${STAGES[i].aceSure.toFixed(2)} | ${cols.map((c) => `${c.label} ${c.avg.toFixed(2)} ＊${c.one}% パー以内${c.par}%`).join(" | ")}`));
+  console.log(`手数（打った数＋とりのこし）と点数の平均・${n}人ずつ　＊は一筆書きを出した人のわりあい`);
+  rows.forEach((cols, i) => console.log(`${label(i).padEnd(20, "　")} P${STAGES[i].course.par} 筆${STAGES[i].aceSure.toFixed(2)} ×${STAGES[i].rate.toFixed(1)} | ${cols.map((c) => `${c.label} ${c.avg.toFixed(2)} ${Math.round(c.pts)}点 ＊${c.one}% パー以内${c.par}%`).join(" | ")}`));
   for (const level of LEVELS) {
     const mine = rows.filter((_, i) => T.levelOf(STAGES[i].id) === level);
     if (!mine.length) continue;
-    console.log(level === "hard" ? "むずかしい" : "ふつう", "の平均：", Object.keys(PEOPLE).map((who, k) => `${who} ${(mine.reduce((s, r) => s + r[k].avg, 0) / mine.length).toFixed(2)}`).join(" / "));
+    console.log(level === "hard" ? "むずかしい" : "ふつう", "の平均：", Object.keys(PEOPLE).map((who, k) => `${who} ${(mine.reduce((s, r) => s + r[k].avg, 0) / mine.length).toFixed(2)}（${Math.round(mine.reduce((s, r) => s + r[k].pts, 0) / mine.length)}点）`).join(" / "));
   }
 }
 
@@ -310,7 +328,7 @@ if (cmd === "daily") {
     const m = step.value;
     if (!m) return { shots, bad: `${date} は作れなかった` };
     const check = S.playShots(m.course, [m.ace]);
-    return { shots, par: m.course.par, bad: check.ok && check.score === 1 ? "" : `${date} の一筆書きが合わない` };
+    return { shots, par: m.course.par, rate: PT.rateOf(level, m), bad: check.ok && check.score === 1 ? "" : `${date} の一筆書きが合わない` };
   };
   const rows = await eachStage(days * LEVELS.length, makeDay);
   LEVELS.forEach((level, k) => {
@@ -319,7 +337,7 @@ if (cmd === "daily") {
     for (const r of mine) if (r.par) pars[r.par] = (pars[r.par] ?? 0) + 1;
     const counts = mine.map((r) => r.shots).sort((a, b) => a - b);
     for (const r of mine) if (r.bad) console.log(`✗ ${level} ${r.bad}`);
-    console.log(`${level} ${days}日ぶん：失敗 ${mine.filter((r) => r.bad).length}・パー ${JSON.stringify(pars)}・計算した打ち方 平均 ${Math.round(counts.reduce((a, b) => a + b, 0) / days).toLocaleString()} まん中 ${counts[Math.floor(days / 2)].toLocaleString()} 最大 ${counts.at(-1).toLocaleString()}`);
+    console.log(`${level} ${days}日ぶん：失敗 ${mine.filter((r) => r.bad).length}・パー ${JSON.stringify(pars)}・難しさ ×${Math.min(...mine.map((r) => r.rate ?? 9)).toFixed(1)}〜×${Math.max(...mine.map((r) => r.rate ?? 0)).toFixed(1)}・計算した打ち方 平均 ${Math.round(counts.reduce((a, b) => a + b, 0) / days).toLocaleString()} まん中 ${counts[Math.floor(days / 2)].toLocaleString()} 最大 ${counts.at(-1).toLocaleString()}`);
   });
   process.exit(rows.some((r) => r.bad) ? 1 : 0);
 }

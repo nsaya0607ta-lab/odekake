@@ -2,14 +2,14 @@
  * 「ふつう」の30ステージ（「むずかしい」の30は stages-hard.ts）
  * =============================================================
  * scripts/galaxy-golf.mjs search で見つけた銀河から、軌道のきれいなものをえらんで名前をつけたもの。
- * ace は「1打で金平糖ぜんぶ＋ゴール」の打ち方、aceSure は、手がぶれてもそれが決まるわりあい（むずかしさの目安）。
+ * ace は「1打で金平糖ぜんぶ＋ゴール」の打ち方、aceSure は、手がぶれてもそれが決まるわりあい、rate は点数にかける難しさ（points.ts の rateOf）。
  * 数字を1つでも変えたら、必ず node scripts/galaxy-golf.mjs verify を通すこと。
  */
 import type { ChapterId } from "./chapters";
 import { HARD_STAGES } from "./stages-hard";
 import type { Course, Level, Shot } from "./types";
 
-export type Stage = { id: string; chapter: ChapterId; name: string; course: Course; ace: Shot; aceSure: number };
+export type Stage = { id: string; chapter: ChapterId; name: string; course: Course; ace: Shot; aceSure: number; rate: number };
 
 export const STAGES: Stage[] = [
   {
@@ -18,6 +18,7 @@ export const STAGES: Stage[] = [
     name: "はじめの一球",
     ace: { a: 2750, p: 30 },
     aceSure: 0.902,
+    rate: 1.1,
     course: {
       bodies: [
         { k: "mikan", x: 247, y: 493, r: 28 },
@@ -37,6 +38,7 @@ export const STAGES: Stage[] = [
     name: "ゆるいS字",
     ace: { a: 2356, p: 50 },
     aceSure: 0.617,
+    rate: 1.3,
     course: {
       bodies: [
         { k: "mikan", x: 256, y: 497, r: 29 },
@@ -57,6 +59,7 @@ export const STAGES: Stage[] = [
     name: "すいかの外まわり",
     ace: { a: 2248, p: 35 },
     aceSure: 0.622,
+    rate: 1.6,
     course: {
       bodies: [
         { k: "mikan", x: 210, y: 509, r: 25 },
@@ -76,6 +79,7 @@ export const STAGES: Stage[] = [
     name: "ふたつのカーブ",
     ace: { a: 2712, p: 45 },
     aceSure: 0.358,
+    rate: 2.1,
     course: {
       bodies: [
         { k: "mikan", x: 180, y: 507, r: 28 },
@@ -97,6 +101,7 @@ export const STAGES: Stage[] = [
     name: "ぐるっと一周",
     ace: { a: 2835, p: 20 },
     aceSure: 0.394,
+    rate: 1.5,
     course: {
       bodies: [
         { k: "mikan", x: 188, y: 498, r: 26 },
@@ -117,6 +122,7 @@ export const STAGES: Stage[] = [
     name: "だいふくの中庭",
     ace: { a: 2463, p: 130 },
     aceSure: 0.689,
+    rate: 1.5,
     course: {
       bodies: [
         { k: "mikan", x: 163, y: 506, r: 29 },
@@ -138,6 +144,7 @@ export const STAGES: Stage[] = [
     name: "みかんの裏道",
     ace: { a: 3237, p: 30 },
     aceSure: 0.336,
+    rate: 2.1,
     course: {
       bodies: [
         { k: "mikan", x: 108, y: 494, r: 25 },
@@ -158,6 +165,7 @@ export const STAGES: Stage[] = [
     name: "わたあめ三日月",
     ace: { a: 1997, p: 125 },
     aceSure: 0.342,
+    rate: 1.8,
     course: {
       bodies: [
         { k: "mikan", x: 286, y: 484, r: 26 },
@@ -178,6 +186,7 @@ export const STAGES: Stage[] = [
     name: "雲をぬけて",
     ace: { a: 3069, p: 130 },
     aceSure: 0.331,
+    rate: 2.0,
     course: {
       bodies: [
         { k: "mikan", x: 192, y: 479, r: 28 },
@@ -198,6 +207,7 @@ export const STAGES: Stage[] = [
     name: "ふわっと着地",
     ace: { a: 3349, p: 40 },
     aceSure: 0.279,
+    rate: 2.2,
     course: {
       bodies: [
         { k: "mikan", x: 157, y: 506, r: 31 },
@@ -219,6 +229,7 @@ export const STAGES: Stage[] = [
     name: "てまりに、こつん",
     ace: { a: 2403, p: 25 },
     aceSure: 0.557,
+    rate: 1.4,
     course: {
       bodies: [
         { k: "mikan", x: 183, y: 493, r: 26 },
@@ -240,6 +251,7 @@ export const STAGES: Stage[] = [
     name: "天井はね",
     ace: { a: 2755, p: 35 },
     aceSure: 0.482,
+    rate: 1.9,
     course: {
       bodies: [
         { k: "mikan", x: 242, y: 483, r: 28 },
@@ -261,6 +273,7 @@ export const STAGES: Stage[] = [
     name: "くの字バンク",
     ace: { a: 3299, p: 35 },
     aceSure: 0.309,
+    rate: 2.3,
     course: {
       bodies: [
         { k: "mikan", x: 72, y: 486, r: 27 },
@@ -282,6 +295,7 @@ export const STAGES: Stage[] = [
     name: "おとなりさんへ",
     ace: { a: 2497, p: 15 },
     aceSure: 0.255,
+    rate: 2.3,
     course: {
       bodies: [
         { k: "mikan", x: 280, y: 473, r: 28 },
@@ -303,6 +317,7 @@ export const STAGES: Stage[] = [
     name: "はねて、まわって",
     ace: { a: 3039, p: 155 },
     aceSure: 0.225,
+    rate: 2.2,
     course: {
       bodies: [
         { k: "mikan", x: 106, y: 493, r: 25 },
@@ -325,6 +340,7 @@ export const STAGES: Stage[] = [
     name: "うめぼし注意",
     ace: { a: 2338, p: 20 },
     aceSure: 0.34,
+    rate: 2.0,
     course: {
       bodies: [
         { k: "mikan", x: 260, y: 504, r: 26 },
@@ -345,6 +361,7 @@ export const STAGES: Stage[] = [
     name: "すっぱい曲がり角",
     ace: { a: 3092, p: 75 },
     aceSure: 0.309,
+    rate: 2.1,
     course: {
       bodies: [
         { k: "mikan", x: 120, y: 511, r: 28 },
@@ -367,6 +384,7 @@ export const STAGES: Stage[] = [
     name: "ぐいっと大まわり",
     ace: { a: 1858, p: 25 },
     aceSure: 0.309,
+    rate: 2.1,
     course: {
       bodies: [
         { k: "mikan", x: 284, y: 496, r: 27 },
@@ -388,6 +406,7 @@ export const STAGES: Stage[] = [
     name: "くるりんぱ",
     ace: { a: 2981, p: 25 },
     aceSure: 0.228,
+    rate: 2.0,
     course: {
       bodies: [
         { k: "mikan", x: 80, y: 456, r: 26 },
@@ -410,6 +429,7 @@ export const STAGES: Stage[] = [
     name: "うめぼしの関所",
     ace: { a: 2685, p: 200 },
     aceSure: 0.228,
+    rate: 2.0,
     course: {
       bodies: [
         { k: "mikan", x: 275, y: 493, r: 31 },
@@ -432,6 +452,7 @@ export const STAGES: Stage[] = [
     name: "お月見カーブ",
     ace: { a: 2784, p: 85 },
     aceSure: 0.358,
+    rate: 1.8,
     course: {
       bodies: [
         { k: "mikan", x: 167, y: 501, r: 30 },
@@ -452,6 +473,7 @@ export const STAGES: Stage[] = [
     name: "月の下をくぐって",
     ace: { a: 2112, p: 40 },
     aceSure: 0.279,
+    rate: 1.8,
     course: {
       bodies: [
         { k: "mikan", x: 311, y: 509, r: 24 },
@@ -473,6 +495,7 @@ export const STAGES: Stage[] = [
     name: "くろまめスイングバイ",
     ace: { a: 2674, p: 20 },
     aceSure: 0.476,
+    rate: 1.6,
     course: {
       bodies: [
         { k: "mikan", x: 194, y: 481, r: 27 },
@@ -494,6 +517,7 @@ export const STAGES: Stage[] = [
     name: "よりみち宇宙",
     ace: { a: 2995, p: 40 },
     aceSure: 0.279,
+    rate: 1.7,
     course: {
       bodies: [
         { k: "mikan", x: 89, y: 486, r: 26 },
@@ -518,6 +542,7 @@ export const STAGES: Stage[] = [
     name: "二重まる",
     ace: { a: 2775, p: 45 },
     aceSure: 0.279,
+    rate: 2.1,
     course: {
       bodies: [
         { k: "mikan", x: 303, y: 508, r: 26 },
@@ -542,6 +567,7 @@ export const STAGES: Stage[] = [
     name: "ちくわ入門",
     ace: { a: 1898, p: 40 },
     aceSure: 0.698,
+    rate: 1.3,
     course: {
       bodies: [
         { k: "mikan", x: 259, y: 482, r: 26 },
@@ -562,6 +588,7 @@ export const STAGES: Stage[] = [
     name: "ちくわの近道",
     ace: { a: 2504, p: 50 },
     aceSure: 0.445,
+    rate: 1.8,
     course: {
       bodies: [
         { k: "mikan", x: 104, y: 491, r: 31 },
@@ -581,6 +608,7 @@ export const STAGES: Stage[] = [
     name: "うらぐちの冒険",
     ace: { a: 2288, p: 90 },
     aceSure: 0.279,
+    rate: 2.3,
     course: {
       bodies: [
         { k: "mikan", x: 237, y: 491, r: 30 },
@@ -601,6 +629,7 @@ export const STAGES: Stage[] = [
     name: "出口でくるり",
     ace: { a: 2784, p: 30 },
     aceSure: 0.255,
+    rate: 2.2,
     course: {
       bodies: [
         { k: "mikan", x: 79, y: 485, r: 30 },
@@ -621,6 +650,7 @@ export const STAGES: Stage[] = [
     name: "まんまる大団円",
     ace: { a: 175, p: 20 },
     aceSure: 0.279,
+    rate: 2.6,
     course: {
       bodies: [
         { k: "mikan", x: 168, y: 488, r: 31 },

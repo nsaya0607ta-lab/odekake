@@ -6,6 +6,7 @@ import { CHAPTERS, type Chapter, type ChapterId } from "@/lib/games/galaxy-golf/
 import { decodeChallenge, MAX_GALAXY_NO, type CourseRef } from "@/lib/games/galaxy-golf/code";
 import { createRng } from "@/lib/games/galaxy-golf/dmath";
 import { dailyRecipe, dailySeed, makeCourse, numberRecipe, weekdayOf } from "@/lib/games/galaxy-golf/generator";
+import { formatPoints, formatRate, pointsOf, rateOf } from "@/lib/games/galaxy-golf/points";
 import {
   BALLS,
   clearedIn,
@@ -19,6 +20,7 @@ import {
   nextStageId,
   OPEN_NEXT_AT,
   parseSave,
+  pointsTotal,
   recordDaily,
   recordNumber,
   recordStage,
@@ -43,13 +45,13 @@ const DAYS = ["日", "月", "火", "水", "木", "金", "土"];
 const DAY_SKY: ChapterId[] = ["chikuwa", "mikan", "temari", "daifuku", "ume", "chikuwa", "tsukimi"];
 
 type FreeRef = Exclude<CourseRef, { kind: "stage" }>;
-type Space = { course: Course; ace: Shot };
+type Space = { course: Course; ace: Shot; rate: number };
 type Playing = { key: number; data: PlayCourse; rival: Shot[] | null };
 type Challenge = { ref: CourseRef; shots: Shot[] };
 
 const LEVELS: { id: Level; name: string; lead: string }[] = [
   { id: "normal", name: "ふつう", lead: "星の重力で曲がる球を、フレブルのまつ「いぬの星」まで。" },
-  { id: "hard", name: "むずかしい", lead: "星がふえて、道はせまい。ねらいの線は半分。" },
+  { id: "hard", name: "むずかしい", lead: "星がふえて、ねらいの線は半分。そのかわり、点が大きい！" },
 ];
 
 const chapterOf = (id: ChapterId): Chapter => CHAPTERS.find((c) => c.id === id)!;
@@ -74,6 +76,7 @@ function stageData(stage: Stage): PlayCourse {
     seed: CHAPTERS.indexOf(chapter) * 7 + no + (level === "hard" ? 43 : 0),
     easy: level === "normal" && chapter.id === "mikan",
     level,
+    rate: stage.rate,
   };
 }
 
@@ -93,6 +96,7 @@ function freeData(ref: FreeRef, space: Space): PlayCourse {
     seed: ref.kind === "daily" ? dailySeed(ref.date, level) % 97 : ref.no % 97,
     easy: false,
     level,
+    rate: space.rate,
   };
 }
 
@@ -109,7 +113,7 @@ async function makeSpace(ref: FreeRef, opts: { budgetMs: number; signal: AbortSi
   const { seed, recipe } = ref.kind === "daily" ? { seed: dailySeed(ref.date, level), recipe: dailyRecipe(ref.date, level).recipe } : numberRecipe(ref.no, level);
   const made = await runSliced(makeCourse(seed, recipe), opts);
   if (!made) return null;
-  const space = { course: made.course, ace: made.ace };
+  const space = { course: made.course, ace: made.ace, rate: rateOf(level, made) };
   spaces.set(key, space);
   return space;
 }
@@ -217,7 +221,7 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
     (data: PlayCourse, rec: { score: number; shots: Shot[] }): FinishReport => {
       const before = saveRef.current;
       const { ref } = data;
-      const { level } = data;
+      const { level, rate } = data;
       const par = data.course.par;
       const news: string[] = [];
       let old: number | undefined;
@@ -243,16 +247,16 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
         // 前の日の銀河は遊べるけれど、連続の記録には入れない
         if (ref.date === today) {
           const was = dailyStreak(before, today);
-          update((s) => recordDaily(s, ref.date, { ...rec, par }, level));
+          update((s) => recordDaily(s, ref.date, { ...rec, par, rate }, level));
           const streak = dailyStreak(saveRef.current, today);
           if (streak > was && streak > 1) news.push(`きょうの銀河、${streak}日れんぞく！`);
         }
       } else {
         old = before[level === "hard" ? "hardNumbers" : "numbers"][String(ref.no)]?.score;
-        update((s) => recordNumber(s, ref.no, { ...rec, par }, level));
+        update((s) => recordNumber(s, ref.no, { ...rec, par, rate }, level));
         next = { label: "べつの銀河へ", go: () => void openRef(numberRef(randomNo(), level), null) };
       }
-      return { isBest: old === undefined || rec.score < old, news, next };
+      return { isBest: old === undefined || pointsOf(rec.score, rate) > pointsOf(old, rate), news, next };
     },
     [launch, openRef, today, update],
   );
@@ -331,8 +335,8 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
           <HowToPlay />
           <ul className={styles.notes}>
             <li>銀河の時計は、球が飛んでいるあいだだけ進みます。回っている月は、打つまでじっと待っていてくれます。</li>
-            <li>すいこまれた・まいごになったときは、もとの場所から打ちなおし。打った数はふえます。</li>
-            <li>花丸は、クリアで1つ、パー以内で2つ、スコア1で3つ。花丸をためると、新しいボールがとどきます。</li>
+            <li>すいこまれた・まいごになったときは、もとの場所から打ちなおし。打った数はふえて、取った金平糖はもどります。</li>
+            <li>花丸は、クリアで1つ、「目標」の点に届けば2つ、一筆書きで3つ。花丸をためると、新しいボールがとどきます。</li>
             <li>「むずかしい」は、銀河が全部ちがいます。ルールは同じで、ねらいの線が半分になります。花丸も、とどくボールも別です。</li>
             <li>飛んでいるあいだ、画面を押しつづけると早送りになります。</li>
             <li>記録はこの端末に保存されます。</li>
@@ -391,10 +395,12 @@ function Lobby({
   const { level } = save;
   const hard = level === "hard";
   const total = hanamaruTotal(save, level);
+  const points = pointsTotal(save, level);
   const next = findStage(nextStageId(save, level))!;
   const nextData = useMemo(() => stageData(next), [next]);
   const started = stagesOf(level).some((s) => save.best[s.id]);
   const todayBest = save[hard ? "hardDaily" : "daily"][today];
+  const todayRate = todayBest?.rate ?? todaySpace?.rate;
   const visited = Object.entries(save[hard ? "hardNumbers" : "numbers"]).slice(0, 12);
   const streak = dailyStreak(save, today);
   const dayChapter = chapterOf(DAY_SKY[weekdayOf(today)]!);
@@ -439,7 +445,9 @@ function Lobby({
       <button type="button" className={styles.hero} disabled={!ready} onClick={() => onOpen({ kind: "stage", id: next.id }, null)}>
         {covered ? <span className={styles.heroPicture} /> : <GalaxyPreview course={next.course} sky={nextData.sky} accent={nextData.accent} seed={nextData.seed} w={360} h={290} ball={save.ball} fit="right" className={styles.heroPicture} />}
         <span className={styles.heroText}>
-          <small>{nextData.sub}</small>
+          <small>
+            {nextData.sub}・点{formatRate(next.rate)}
+          </small>
           <b>{next.name}</b>
         </span>
         <span className={styles.heroGo}>{started ? "つづきから" : "はじめる"}</span>
@@ -458,7 +466,7 @@ function Lobby({
             {todayBest ? (
               <>
                 <HanamaruRow count={hanamaruOf(todayBest.score, todayBest.par)} />
-                スコア{todayBest.score}
+                {todayRate ? `${formatPoints(pointsOf(todayBest.score, todayRate))}点` : "クリア"}
               </>
             ) : (
               "まだ遊んでいません"
@@ -472,7 +480,12 @@ function Lobby({
       </button>
 
       <section className={styles.chapters} aria-label="30の銀河">
-        <h2>{hard ? "むずかしい・30の銀河" : "30の銀河"}</h2>
+        <h2>
+          {hard ? "むずかしい・30の銀河" : "30の銀河"}
+          <span aria-label={`合計${points}点`}>
+            合計 <b>{ready ? formatPoints(points) : "–"}</b>点
+          </span>
+        </h2>
         {CHAPTERS.map((chapter, index) => {
           const open = isChapterOpen(save, index, level);
           const sky = skyOf(chapter, level);
@@ -497,9 +510,10 @@ function Lobby({
                     const best = save.best[s.id];
                     return (
                       <li key={s.id}>
-                        <button type="button" disabled={!ready} onClick={() => onOpen({ kind: "stage", id: s.id }, null)} data-next={s.id === next.id ? "yes" : ""} aria-label={`${chapter.name} ${i + 1}、${s.name}${best ? `。ベストスコア${best.score}` : "。まだクリアしていません"}`}>
+                        <button type="button" disabled={!ready} onClick={() => onOpen({ kind: "stage", id: s.id }, null)} data-next={s.id === next.id ? "yes" : ""} aria-label={`${chapter.name} ${i + 1}、${s.name}、難しさ${s.rate}倍${best ? `。ベスト${pointsOf(best.score, s.rate)}点` : "。まだクリアしていません"}`}>
                           <b>{i + 1}</b>
                           <HanamaruRow count={hanamaruOf(best?.score, s.course.par)} label={false} />
+                          <small data-best={best ? "yes" : ""}>{best ? formatPoints(pointsOf(best.score, s.rate)) : `点${formatRate(s.rate)}`}</small>
                         </button>
                       </li>
                     );
@@ -534,7 +548,7 @@ function Lobby({
             {visited.map(([n, r]) => (
               <li key={n}>
                 <button type="button" onClick={() => onOpen(numberRef(Number(n), level), null)}>
-                  {n}番<small>スコア{r.score}</small>
+                  {n}番<small>{r.rate ? `${formatPoints(pointsOf(r.score, r.rate))}点` : "クリア"}</small>
                 </button>
               </li>
             ))}
@@ -580,7 +594,7 @@ function ChallengeCard({ challenge, today, onOpen, onDismiss }: { challenge: Cha
   const title = ref.kind === "stage" ? stage?.name : ref.kind === "daily" ? (ref.date === today ? "きょうの銀河" : `${Number(ref.date.slice(5, 7))}月${Number(ref.date.slice(8, 10))}日の銀河`) : `銀河 ${ref.no}番`;
   const hard = refLevel(ref) === "hard";
   if (!title) return <p className={styles.message}>この挑戦状の銀河は、見つかりませんでした。</p>;
-  const score = stage ? playShots(stage.course, shots).score : null;
+  const points = stage ? pointsOf(playShots(stage.course, shots).score, stage.rate) : null;
   return (
     <section className={styles.letter} aria-label="とどいた挑戦状">
       <button type="button" className={styles.closeButton} onClick={onDismiss} aria-label="挑戦状をしまう">
@@ -591,7 +605,7 @@ function ChallengeCard({ challenge, today, onOpen, onDismiss }: { challenge: Cha
         {title}
         {hard ? <em className={styles.hardTag}>むずかしい</em> : null}
       </b>
-      <p>{score !== null ? `あいてのスコアは ${score}。これより少なく行けたら勝ち！` : `あいては ${shots.length}打で到着。クリアすると、勝ち負けが出ます。`}</p>
+      <p>{points !== null ? `あいては ${formatPoints(points)}点。これより高い点なら勝ち！` : `あいては ${shots.length}打で到着。クリアすると、勝ち負けが出ます。`}</p>
       <button type="button" className={styles.mainButton} onClick={() => onOpen(ref, shots)}>
         うけて立つ
       </button>

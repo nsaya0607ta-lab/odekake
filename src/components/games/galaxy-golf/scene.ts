@@ -18,8 +18,8 @@ import { DOG_POSES, type DogPose } from "./poses";
 
 export type { DogPose };
 
-/** hints は、ヒントを見た回数（1回につきスコアに1たされる） */
-export type RunState = { lie: Lie; got: number; shots: Shot[]; hints: number };
+/** hints は、ヒントを見た回数（1回につき、1打ぶんの点がへる） */
+export type RunState = { lie: Lie; got: number; shots: Shot[]; hints: number; /** いぬの星に着いた */ done: boolean };
 export type AimInfo = { shot: Shot; ok: boolean };
 
 export type SceneOptions = {
@@ -28,6 +28,8 @@ export type SceneOptions = {
   accent: string;
   seed: number;
   ball: BallId;
+  /** 金平糖1つの点（コースの難しさをかけたもの） */
+  konpeitoPoints: number;
   guideSeconds?: number;
   dogSrc: (pose: DogPose) => string;
   audio: GalaxyAudio | null;
@@ -201,7 +203,7 @@ export class GalaxyScene {
   }
 
   get state(): RunState {
-    return { lie: this.lie, got: this.got, shots: [...this.shots], hints: this.hints };
+    return { lie: this.lie, got: this.got, shots: [...this.shots], hints: this.hints, done: this.finished };
   }
 
   /** はじめから */
@@ -262,7 +264,7 @@ export class GalaxyScene {
     this.probeT = 0;
   }
 
-  /** ヒントの線を出す（スコアに1たす）。つぎの場所に着くまで出しておく */
+  /** ヒントの線を出す（1打ぶんの点がへる）。つぎの場所に着くまで出しておく */
   addHint(shot: Shot): void {
     this.hints += 1;
     this.hint = fly(this.world, this.lie, shot, this.got, true);
@@ -543,7 +545,7 @@ export class GalaxyScene {
         audio?.star(count);
         this.burst(e.x, e.y, 16, STAR_COLORS[e.star % 3]!, 90, "star");
         this.ring(e.x, e.y, STAR_COLORS[e.star % 3]!, 34);
-        this.say(count + 1 === STAR_COUNT ? "金平糖ぜんぶ！" : `金平糖 ${count + 1}`, e.x, e.y - 20, STAR_COLORS[e.star % 3]!, count + 1 === STAR_COUNT);
+        this.say(count + 1 === STAR_COUNT ? "金平糖ぜんぶ！" : `＋${this.o.konpeitoPoints}点`, e.x, e.y - 20, STAR_COLORS[e.star % 3]!, count + 1 === STAR_COUNT);
       } else if (e.type === "bounce") {
         const kind = this.o.course.bodies[e.body]!.k;
         audio?.bounce(kind, e.speed);
@@ -589,8 +591,8 @@ export class GalaxyScene {
       this.lie = trace.lie!;
       this.finished = true;
       this.hint = null;
-      const score = this.shots.length + this.hints + missing(this.got);
-      this.celebrate(trace, score === 1 ? 3 : score <= this.o.course.par ? 2 : 1, false);
+      const count = this.shots.length + this.hints + missing(this.got);
+      this.celebrate(trace, count === 1 ? 3 : count <= this.o.course.par ? 2 : 1, false);
       this.o.onState?.(this.state, false);
       this.pause = 1.45;
       this.after = () => this.o.onGoal?.(this.state);
