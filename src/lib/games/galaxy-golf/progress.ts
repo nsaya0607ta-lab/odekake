@@ -5,17 +5,17 @@
  */
 import { CHAPTERS, STAGES_PER_CHAPTER, type ChapterId } from "./chapters";
 import { decodeShots, encodeShots } from "./code";
-import { STAGES } from "./stages";
-import type { Shot } from "./types";
+import { findStage, stagesOf } from "./stages";
+import type { Level, Shot } from "./types";
 
 export type BestRecord = { score: number; shots: Shot[] };
 
-export type BallId = "tennis" | "bidama" | "kendama" | "fusen" | "yoyo" | "hotaru" | "hanabi" | "tsuki";
+export type BallId = "tennis" | "bidama" | "kendama" | "fusen" | "yoyo" | "hotaru" | "hanabi" | "tsuki" | "ame" | "suisho" | "mirror" | "ginga";
 
-export type BallSkin = { id: BallId; name: string; lead: string; need: number; trail: [string, string] };
+export type BallSkin = { id: BallId; name: string; lead: string; need: number; trail: [string, string]; /** どちらの難易度の花丸でとどくか */ level: Level };
 
 /** 花丸の数で増えていくボール（強さは同じ。見た目と、しっぽの色だけがちがう） */
-export const BALLS: BallSkin[] = [
+const NORMAL_BALLS: Omit<BallSkin, "level">[] = [
   { id: "tennis", name: "テニスボール", lead: "フレブルのお気に入り", need: 0, trail: ["#eaff8f", "#8fd16a"] },
   { id: "bidama", name: "ビー玉", lead: "ラムネのびんから出てきた", need: 6, trail: ["#c9f4ff", "#58b7e8"] },
   { id: "kendama", name: "けん玉の玉", lead: "赤くて、つやつや", need: 14, trail: ["#ffc2b0", "#e2523d"] },
@@ -26,6 +26,16 @@ export const BALLS: BallSkin[] = [
   { id: "tsuki", name: "お月さま", lead: "ぜんぶの銀河をてらす", need: 84, trail: ["#fffbe0", "#f2cf6b"] },
 ];
 
+/** 「むずかしい」の花丸でとどくボール */
+const HARD_BALLS: Omit<BallSkin, "level">[] = [
+  { id: "ame", name: "うずまきあめ", lead: "なめても、なくならない", need: 6, trail: ["#ffd9ea", "#ff6f9f"] },
+  { id: "suisho", name: "水晶玉", lead: "のぞくと、星がひとつ", need: 22, trail: ["#f0e6ff", "#a58bff"] },
+  { id: "mirror", name: "ミラーボール", lead: "銀河じゅうがダンスホール", need: 42, trail: ["#ffffff", "#6fe3ff"] },
+  { id: "ginga", name: "ちいさな銀河", lead: "むずかしいを、こえてきた証", need: 66, trail: ["#ffd6f7", "#8a6bff"] },
+];
+
+export const BALLS: BallSkin[] = [...NORMAL_BALLS.map((b) => ({ ...b, level: "normal" as const })), ...HARD_BALLS.map((b) => ({ ...b, level: "hard" as const }))];
+
 export type SaveData = {
   v: 1;
   best: Record<string, BestRecord>;
@@ -33,6 +43,11 @@ export type SaveData = {
   daily: Record<string, BestRecord & { par: number }>;
   /** 銀河番号（番号 → 記録。新しい30個） */
   numbers: Record<string, BestRecord & { par: number }>;
+  /** 「むずかしい」の、きょうの銀河と銀河番号 */
+  hardDaily: Record<string, BestRecord & { par: number }>;
+  hardNumbers: Record<string, BestRecord & { par: number }>;
+  /** ロビーでえらんでいる難易度 */
+  level: Level;
   ball: BallId;
   /** 説明カードを見たもの */
   seen: string[];
@@ -41,7 +56,7 @@ export type SaveData = {
 };
 
 export function emptySave(): SaveData {
-  return { v: 1, best: {}, daily: {}, numbers: {}, ball: "tennis", seen: [], strokes: 0 };
+  return { v: 1, best: {}, daily: {}, numbers: {}, hardDaily: {}, hardNumbers: {}, level: "normal", ball: "tennis", seen: [], strokes: 0 };
 }
 
 export const saveKey = (userId: string): string => `odekake_galaxy_golf_v1:${userId}`;
@@ -68,35 +83,39 @@ export function parseSave(text: string | null): SaveData {
     return save;
   }
   if (!isObject(raw) || raw.v !== 1) return save;
-  const ids = new Set(STAGES.map((s) => s.id));
   if (isObject(raw.best)) for (const [id, r] of Object.entries(raw.best)) {
-    const rec = ids.has(id) ? unpack(r) : null;
+    const rec = findStage(id) ? unpack(r) : null;
     if (rec) save.best[id] = { score: rec.score, shots: rec.shots };
   }
-  if (isObject(raw.daily)) for (const [date, r] of Object.entries(raw.daily)) {
-    const rec = /^20\d\d-\d\d-\d\d$/.test(date) ? unpack(r) : null;
-    if (rec) save.daily[date] = rec;
+  for (const [name, key] of [["daily", /^20\d\d-\d\d-\d\d$/], ["hardDaily", /^20\d\d-\d\d-\d\d$/], ["numbers", /^[1-9]\d{0,5}$/], ["hardNumbers", /^[1-9]\d{0,5}$/]] as const) {
+    const list = raw[name];
+    if (isObject(list)) for (const [id, r] of Object.entries(list)) {
+      const rec = key.test(id) ? unpack(r) : null;
+      if (rec) save[name][id] = rec;
+    }
   }
-  if (isObject(raw.numbers)) for (const [no, r] of Object.entries(raw.numbers)) {
-    const rec = /^[1-9]\d{0,5}$/.test(no) ? unpack(r) : null;
-    if (rec) save.numbers[no] = rec;
-  }
+  if (raw.level === "hard") save.level = "hard";
   if (BALLS.some((b) => b.id === raw.ball)) save.ball = raw.ball as BallId;
   if (Array.isArray(raw.seen)) save.seen = raw.seen.filter((s): s is string => typeof s === "string" && s.length < 24).slice(0, 40);
   if (typeof raw.strokes === "number" && raw.strokes >= 0) save.strokes = Math.floor(raw.strokes);
-  if (BALLS.find((b) => b.id === save.ball)!.need > hanamaruTotal(save)) save.ball = "tennis";
+  if (!hasBall(save, BALLS.find((b) => b.id === save.ball)!)) save.ball = "tennis";
   return save;
 }
 
 export function stringifySave(save: SaveData): string {
   const newest = (rec: SaveData["daily"], keep: number, order: (a: string, b: string) => number) =>
     Object.fromEntries(Object.keys(rec).sort(order).slice(0, keep).map((k) => [k, pack(rec[k]!)]));
+  const newer = (a: string, b: string) => (a < b ? 1 : -1);
+  const smaller = (a: string, b: string) => Number(a) - Number(b);
   return JSON.stringify({
     v: 1,
     best: Object.fromEntries(Object.entries(save.best).map(([k, r]) => [k, pack(r)])),
-    daily: newest(save.daily, 40, (a, b) => (a < b ? 1 : -1)),
+    daily: newest(save.daily, 40, newer),
     // 数字のキーは小さい順に並ぶので、番号は多すぎたら大きいほうから消える
-    numbers: newest(save.numbers, 30, (a, b) => Number(a) - Number(b)),
+    numbers: newest(save.numbers, 30, smaller),
+    hardDaily: newest(save.hardDaily, 40, newer),
+    hardNumbers: newest(save.hardNumbers, 30, smaller),
+    level: save.level,
     ball: save.ball,
     seen: save.seen,
     strokes: save.strokes,
@@ -109,35 +128,40 @@ export function hanamaruOf(score: number | undefined, par: number): 0 | 1 | 2 | 
   return score === 1 ? 3 : score <= par ? 2 : 1;
 }
 
-export function hanamaruTotal(save: SaveData): number {
-  return STAGES.reduce((sum, s) => sum + hanamaruOf(save.best[s.id]?.score, s.course.par), 0);
+export function hanamaruTotal(save: SaveData, level: Level): number {
+  return stagesOf(level).reduce((sum, s) => sum + hanamaruOf(save.best[s.id]?.score, s.course.par), 0);
 }
 
-export const MAX_HANAMARU = STAGES.length * 3;
+/** 難易度ごとの、花丸のいちばん多い数 */
+export const MAX_HANAMARU = CHAPTERS.length * STAGES_PER_CHAPTER * 3;
+
+export const hasBall = (save: SaveData, ball: BallSkin): boolean => hanamaruTotal(save, ball.level) >= ball.need;
+
 /** つぎの銀河がひらくのに必要な、前の銀河のクリア数 */
 export const OPEN_NEXT_AT = 3;
 
-export function clearedIn(save: SaveData, chapter: ChapterId): number {
-  return STAGES.filter((s) => s.chapter === chapter && save.best[s.id]).length;
+export function clearedIn(save: SaveData, chapter: ChapterId, level: Level): number {
+  return stagesOf(level).filter((s) => s.chapter === chapter && save.best[s.id]).length;
 }
 
-export function isChapterOpen(save: SaveData, index: number): boolean {
+export function isChapterOpen(save: SaveData, index: number, level: Level): boolean {
   if (index <= 0) return true;
   const prev = CHAPTERS[index - 1];
-  return Boolean(prev) && clearedIn(save, prev!.id) >= Math.min(OPEN_NEXT_AT, STAGES_PER_CHAPTER);
+  return Boolean(prev) && clearedIn(save, prev!.id, level) >= Math.min(OPEN_NEXT_AT, STAGES_PER_CHAPTER);
 }
 
 /** つぎに遊ぶステージ：ひらいている中で、まだクリアしていない最初のもの。なければ、花丸が3つでない最初のもの */
-export function nextStageId(save: SaveData): string {
-  const open = STAGES.filter((s) => isChapterOpen(save, CHAPTERS.findIndex((c) => c.id === s.chapter)));
-  return (open.find((s) => !save.best[s.id]) ?? open.find((s) => save.best[s.id]!.score > 1) ?? STAGES[0]!).id;
+export function nextStageId(save: SaveData, level: Level): string {
+  const open = stagesOf(level).filter((s) => isChapterOpen(save, CHAPTERS.findIndex((c) => c.id === s.chapter), level));
+  return (open.find((s) => !save.best[s.id]) ?? open.find((s) => save.best[s.id]!.score > 1) ?? stagesOf(level)[0]!).id;
 }
 
-/** きょうまで何日つづけて「きょうの銀河」をクリアしたか（きょうがまだなら、きのうまで） */
+/** きょうまで何日つづけて「きょうの銀河」をクリアしたか（きょうがまだなら、きのうまで）。難易度はどちらでもよい */
 export function dailyStreak(save: SaveData, today: string): number {
   const day = (offset: number) => new Date(Date.parse(`${today}T00:00:00Z`) - offset * 86400000).toISOString().slice(0, 10);
+  const done = (date: string) => Boolean(save.daily[date] ?? save.hardDaily[date]);
   let n = 0;
-  for (let i = save.daily[today] ? 0 : 1; save.daily[day(i)]; i += 1) n += 1;
+  for (let i = done(today) ? 0 : 1; done(day(i)); i += 1) n += 1;
   return n;
 }
 
@@ -146,9 +170,11 @@ const better = <T extends BestRecord>(old: T | undefined, next: T): T => (!old |
 export function recordStage(save: SaveData, id: string, rec: BestRecord): SaveData {
   return { ...save, best: { ...save.best, [id]: better(save.best[id], rec) } };
 }
-export function recordDaily(save: SaveData, date: string, rec: BestRecord & { par: number }): SaveData {
-  return { ...save, daily: { ...save.daily, [date]: better(save.daily[date], rec) } };
+export function recordDaily(save: SaveData, date: string, rec: BestRecord & { par: number }, level: Level): SaveData {
+  const name = level === "hard" ? "hardDaily" : "daily";
+  return { ...save, [name]: { ...save[name], [date]: better(save[name][date], rec) } };
 }
-export function recordNumber(save: SaveData, no: number, rec: BestRecord & { par: number }): SaveData {
-  return { ...save, numbers: { ...save.numbers, [no]: better(save.numbers[no], rec) } };
+export function recordNumber(save: SaveData, no: number, rec: BestRecord & { par: number }, level: Level): SaveData {
+  const name = level === "hard" ? "hardNumbers" : "numbers";
+  return { ...save, [name]: { ...save[name], [no]: better(save[name][no], rec) } };
 }

@@ -11,7 +11,7 @@ import { ANGLE_STEPS, BODIES, FIELD, STAR_COUNT, type BodyKind } from "./config"
 import { createRng, dcos, dsin, hashSeed, TAU } from "./dmath";
 import { createWorld, fly, teeLie } from "./physics";
 import { countBits, isGoal, parOf, rankCells, scan, sureness, surest, type Work } from "./solver";
-import type { Body, Course, Flight, Point, Shot, Warp } from "./types";
+import type { Body, Course, Flight, Level, Point, Shot, Warp } from "./types";
 
 export type Layout = "up" | "cross" | "uturn";
 
@@ -36,6 +36,12 @@ export type Recipe = {
   use?: ("bounce" | "warp" | "cloud" | "bend")[];
   /** スタートの星 */
   start?: BodyKind;
+  /** パーの下限（むずかしい用。なければ気にしない） */
+  minPar?: number;
+  /** 金平糖を気にしないで直接ゴールをねらうときの、確かさの上限（むずかしい用。なければ気にしない） */
+  maxDirect?: number;
+  /** この回数ためしても見つからなければ、条件を少しゆるめる（待ち時間が長くなりすぎないように） */
+  easeAfter?: number;
 };
 
 export type Made = {
@@ -260,6 +266,12 @@ export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omi
   const openness = first.goals / first.shots;
   if (openness < recipe.open[0] || openness > recipe.open[1]) return null;
 
+  // 直接ねらうのが簡単すぎるものは、先に捨てる（金平糖とは関係ないので、置く前にわかる）
+  if (recipe.maxDirect !== undefined) {
+    const easy = yield* surest(world, tee, first, isGoal, fine ? 20 : 5);
+    if (easy && easy.sure > recipe.maxDirect) return null;
+  }
+
   // 一筆書きの候補：しかけを使ってよく曲がるものから順に、金平糖を置いて、ぶれへの強さをはかる
   const use = recipe.use ?? [];
   const minBend = recipe.bend ?? 1.5;
@@ -296,6 +308,7 @@ export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omi
   if (!direct || countBits(fly(w, tee, direct.shot).stars) > 1) return null;
 
   const grade = yield* parOf(ace.course, fine);
+  if (recipe.minPar !== undefined && grade.par < recipe.minPar) return null;
   return {
     course: { ...ace.course, par: grade.par },
     ace: ace.shot,
@@ -311,8 +324,9 @@ export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omi
 /** 条件に合うものができるまで、種を変えて作る */
 export function* makeCourse(seed: number, recipe: Recipe, opts: { fine?: boolean; maxTries?: number } = {}): Work<Made | null> {
   const max = opts.maxTries ?? 400;
+  const eased: Recipe = { ...recipe, open: [recipe.open[0], recipe.open[1] * 1.6], sure: [recipe.sure[0] * 0.7, recipe.sure[1] * 1.3], bend: (recipe.bend ?? 1.5) * 0.7, maxDirect: undefined };
   for (let i = 0; i < max; i += 1) {
-    const made = yield* tryCourse((seed + Math.imul(i + 1, 0x9e3779b1)) >>> 0, recipe, opts.fine);
+    const made = yield* tryCourse((seed + Math.imul(i + 1, 0x9e3779b1)) >>> 0, i >= (recipe.easeAfter ?? max) ? eased : recipe, opts.fine);
     if (made) return { ...made, tries: i + 1 };
   }
   return null;
@@ -337,16 +351,30 @@ export function weekdayOf(date: string): number {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 }
 
-export function dailySeed(date: string): number {
-  return hashSeed(`galaxy-golf:${date}`);
+/** 「むずかしい」の、曜日ごとの顔ぶれ。直接ねらっても決まりにくく、パーは3か4 */
+export const HARD_RECIPES: { name: string; recipe: Recipe }[] = [
+  { name: "おまつり銀河", recipe: { planets: ["suika", "temari", "ume"], maybe: ["mame", "mikan"], extra: 1, clouds: 1, warps: 2, open: [0.002, 0.05], sure: [0.07, 0.36], use: ["warp"], bend: 2, minPar: 3, maxDirect: 0.88, easeAfter: 24 } },
+  { name: "みかん銀河", recipe: { planets: ["suika", "mikan", "mikan"], maybe: ["mikan"], extra: 1, open: [0.002, 0.05], sure: [0.1, 0.4], bend: 2.8, minPar: 3, maxDirect: 0.88, easeAfter: 24 } },
+  { name: "てまり銀河", recipe: { planets: ["temari", "temari", "temari", "mikan"], maybe: ["ume"], extra: 1, open: [0.002, 0.05], sure: [0.08, 0.36], use: ["bounce"], bend: 1.8, minPar: 3, maxDirect: 0.88, easeAfter: 24 } },
+  { name: "わたあめ銀河", recipe: { planets: ["suika", "daifuku", "mikan"], maybe: ["mikan", "ume"], extra: 1, clouds: 2, open: [0.002, 0.05], sure: [0.09, 0.4], use: ["cloud"], bend: 2.4, minPar: 3, maxDirect: 0.95, easeAfter: 24 } },
+  { name: "うめぼし銀河", recipe: { planets: ["ume", "ume", "ume", "mikan"], maybe: ["suika"], extra: 1, open: [0.002, 0.05], sure: [0.09, 0.4], bend: 2.2, minPar: 3, maxDirect: 0.95, easeAfter: 24 } },
+  { name: "ちくわ銀河", recipe: { planets: ["suika", "temari", "mikan"], maybe: ["ume"], extra: 1, warps: 2, open: [0.002, 0.05], sure: [0.08, 0.36], use: ["warp"], bend: 1.8, minPar: 3, maxDirect: 0.88, easeAfter: 24 } },
+  { name: "お月見銀河", recipe: { planets: ["mikan", "mame", "mame"], maybe: ["mikan", "daifuku"], extra: 1, moons: 1, open: [0.002, 0.05], sure: [0.09, 0.4], bend: 2.2, minPar: 3, maxDirect: 0.88, easeAfter: 24 } },
+];
+
+const RECIPES = { normal: FREE_RECIPES, hard: HARD_RECIPES };
+const SEED_NAME = { normal: "galaxy-golf", hard: "galaxy-golf:hard" };
+
+export function dailySeed(date: string, level: Level = "normal"): number {
+  return hashSeed(`${SEED_NAME[level]}:${date}`);
 }
 
-export function dailyRecipe(date: string): { name: string; recipe: Recipe } {
-  return FREE_RECIPES[weekdayOf(date)]!;
+export function dailyRecipe(date: string, level: Level = "normal"): { name: string; recipe: Recipe } {
+  return RECIPES[level][weekdayOf(date)]!;
 }
 
 /** 銀河番号（1〜999999）から。番号の下1けたで顔ぶれが決まるわけではなく、番号ごとにばらばら */
-export function numberRecipe(no: number): { name: string; recipe: Recipe; seed: number } {
-  const seed = hashSeed(`galaxy-golf:no:${no}`);
-  return { ...FREE_RECIPES[seed % FREE_RECIPES.length]!, seed };
+export function numberRecipe(no: number, level: Level = "normal"): { name: string; recipe: Recipe; seed: number } {
+  const seed = hashSeed(`${SEED_NAME[level]}:no:${no}`);
+  return { ...RECIPES[level][seed % FREE_RECIPES.length]!, seed };
 }

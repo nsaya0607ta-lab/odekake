@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import type { ChapterId } from "@/lib/games/galaxy-golf/chapters";
 import { encodeChallenge, MAX_CODE_SHOTS, type CourseRef } from "@/lib/games/galaxy-golf/code";
-import { BODIES, GUIDE_SECONDS_EASY, STAR_COUNT, type BodyKind } from "@/lib/games/galaxy-golf/config";
+import { BODIES, GUIDE_SECONDS_EASY, GUIDE_SECONDS_HARD, STAR_COUNT, type BodyKind } from "@/lib/games/galaxy-golf/config";
 import { createWorld } from "@/lib/games/galaxy-golf/physics";
 import { hanamaruOf, type BallId } from "@/lib/games/galaxy-golf/progress";
 import { advise, countBits, missing, playShots, runSliced } from "@/lib/games/galaxy-golf/solver";
-import type { Course, Shot } from "@/lib/games/galaxy-golf/types";
+import type { Course, Level, Shot } from "@/lib/games/galaxy-golf/types";
 import { getBgmVolume, getTapVolume, setBgmVolume, setTapVolume } from "@/lib/sound-settings";
 import { GalaxyAudio } from "./audio";
 import { drawBadges, STAR_COLORS, type BadgeKind } from "./gl";
@@ -28,6 +28,8 @@ export type PlayCourse = {
   seed: number;
   /** 予測線を長めにする（はじめの銀河） */
   easy: boolean;
+  /** 「むずかしい」は、予測線が短い */
+  level: Level;
 };
 
 export type FinishReport = { isBest: boolean; news: string[]; next: { label: string; go: () => void } | null };
@@ -35,7 +37,7 @@ export type FinishReport = { isBest: boolean; news: string[]; next: { label: str
 const NAMES = Object.fromEntries(Object.entries(BODIES).map(([k, b]) => [k, b.name])) as Record<BodyKind, string>;
 const EXTRA: Record<"cloud" | "warp", { name: string; trait: string; lead: string }> = {
   cloud: { name: "わたあめ雲", trait: "ブレーキ", lead: "中を通ると、ふわっとおそくなる。速すぎる球を、着地させたいときに。" },
-  warp: { name: "ちくわ", trait: "ワープ", lead: "入ると、もう片方のちくわから、同じ向き・同じ速さで飛びだす。" },
+  warp: { name: "ちくわ", trait: "ワープ", lead: "入ると、もう片方のちくわから、同じ向き・同じ速さで飛びだす。2組あるときは、同じ色どうしがつながっている。" },
 };
 const infoOf = (k: BodyKind | "cloud" | "warp") => (k === "cloud" || k === "warp" ? EXTRA[k] : BODIES[k]);
 
@@ -176,7 +178,7 @@ export function GalaxyPlay({
       accent: data.accent,
       seed: data.seed,
       ball: props.current.ball,
-      guideSeconds: data.easy ? GUIDE_SECONDS_EASY : undefined,
+      guideSeconds: data.level === "hard" ? GUIDE_SECONDS_HARD : data.easy ? GUIDE_SECONDS_EASY : undefined,
       dogSrc: (pose) => props.current.dogs[pose],
       audio,
       onAim: (info) => {
@@ -315,8 +317,9 @@ export function GalaxyPlay({
 
   const closeIntro = useCallback(() => {
     setSheet(null);
-    onSeen(["howto", ...fresh]);
-  }, [fresh, onSeen]);
+    // 遊びかたを見せた回は、星のカードを見せていない。みかん星のほかは、つぎに出てきたときに見せる
+    onSeen(showHowTo ? ["howto", ...fresh.filter((k) => k === "mikan")] : fresh);
+  }, [fresh, onSeen, showHowTo]);
   const closeSheet = useCallback(() => setSheet(null), []);
   const probe = useCallback((shot: Shot | null) => sceneRef.current?.probe(shot), []);
   const closeMap = useCallback(() => setMapOpen(false), []);
@@ -355,7 +358,10 @@ export function GalaxyPlay({
             <Icon name="back" />
           </button>
           <div className={styles.title}>
-            <small>{data.sub}</small>
+            <small>
+              {data.level === "hard" ? <em className={styles.hardTag}>むずかしい</em> : null}
+              {data.sub}
+            </small>
             <h1>{data.title}</h1>
           </div>
           <button
@@ -579,7 +585,7 @@ function ShareSheet({ data, result, onClose }: { data: PlayCourse; result: { sco
   const blocked = result.hints > 0 ? "ヒントを使わずにクリアした回は、挑戦状にできます。" : result.shots.length > MAX_CODE_SHOTS ? `${MAX_CODE_SHOTS}打までの回を、挑戦状にできます。` : "";
   const code = blocked ? "" : encodeChallenge(data.ref, result.shots);
   const url = code ? `${window.location.origin}/games/galaxy-golf?c=${code}` : "";
-  const text = `まんまる銀河ゴルフ「${data.title}」を、スコア${result.score}でクリア！ この銀河、いくつで行ける？`;
+  const text = `まんまる銀河ゴルフ「${data.title}」${data.level === "hard" ? "（むずかしい）" : ""}を、スコア${result.score}でクリア！ この銀河、いくつで行ける？`;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(`${text}\n${url}`);

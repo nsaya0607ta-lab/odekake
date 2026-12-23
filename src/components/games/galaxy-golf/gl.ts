@@ -144,11 +144,12 @@ void main(){
   vec3 n=normalize(vec3(p/max(r,.001)*u*.95,sqrt(max(0.,1.-u*u*.9))));
   vec3 c=mix(vec3(.98,.9,.74),vec3(.86,.6,.33),smoothstep(-.1,.95,u));
   float burn=smoothstep(.48,.74,noise(vec3(cos(an)*3.1,sin(an)*3.1,uSeed*3.)))*smoothstep(-.25,.8,u);
-  c=mix(c,vec3(.47,.24,.1),burn*.8);c*=.93+.12*noise(vec3(p*24.,1.));
+  c=mix(c,vec3(.47,.24,.1),burn*.8);c*=uTint;c*=.93+.12*noise(vec3(p*24.,1.));
   float df=clamp(dot(n,uSun),0.,1.);c=c*(.5+.62*df)+pow(clamp(dot(reflect(-uSun,n),vec3(0,0,1)),0.,1.),26.)*.32;
   // 穴のうず
   float sw=an*2.+7.*log(max(r,.02))+uTime*3.4;float s=.5+.5*sin(sw);float s2=.5+.5*sin(sw*2.+1.3);
   vec3 hole=mix(vec3(.08,.06,.24),vec3(.5,.72,1.),pow(s,3.)*.7*smoothstep(0.,.55,r))+vec3(.9,.8,1.)*pow(s2,8.)*.35;
+  hole=mix(hole,hole.gbr*vec3(.8,1.15,.75),step(uTint.r,.99));
   hole+=vec3(.95,.97,1.)*exp(-r*7.)*.9;float inner=smoothstep(ri+.05,ri-.02,r);
   float glow=exp(-max(r-1.,0.)*5.)*(1.-smoothstep(1.,uPx*0.+1.75,r))*.34;
   vec4 out0=vec4(vec3(.62,.76,1.)*glow,glow*.0);
@@ -234,6 +235,8 @@ const KIND_ID: Record<BodyKind, number> = { mikan: 0, suika: 1, daifuku: 2, tema
 const PAD: Record<BodyKind, number> = { mikan: 1.5, suika: 1.35, daifuku: 1.5, temari: 1.5, dango: 1.6, ume: 2.5, mame: 5, home: 1.5 };
 
 export const STAR_COLORS = ["#ff9fc6", "#ffe07a", "#8fe6d2"] as const;
+/** ちくわが2組あるとき、2組めは青のり（いそべ揚げ）の緑。つながっているものどうしが同じ色 */
+const WARP_TINTS: [number, number, number][] = [[1, 1, 1], [0.5, 0.86, 0.42]];
 const DANGO_COLORS = ["#fff6de", "#ffc4d2", "#cfe6a4"] as const;
 const TEMARI_COLORS = ["#d9365c", "#3c62b8", "#7a4fb0"] as const;
 
@@ -311,7 +314,7 @@ export function drawBadges(kinds: readonly BadgeKind[], size = 160): Map<BadgeKi
           gl.uniform1f(prog.u("uSeed"), 1.3);
           gl.uniform1f(prog.u("uPx"), (pads[kind] * 2) / size);
           gl.uniform1f(prog.u("uGlow"), 0);
-          gl.uniform3fv(prog.u("uTint"), hexToRgb(kind === "temari" ? TEMARI_COLORS[0] : kind === "star" ? STAR_COLORS[1] : DANGO_COLORS[0]));
+          gl.uniform3fv(prog.u("uTint"), hexToRgb(kind === "temari" ? TEMARI_COLORS[0] : kind === "star" ? STAR_COLORS[1] : kind === "warp" ? "#ffffff" : DANGO_COLORS[0]));
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           badges.set(`${kind}:${size}`, canvas.toDataURL("image/png"));
         }
@@ -470,8 +473,8 @@ export class GalaxyGL {
     };
     course.clouds.forEach((c, i) => quad(9, c.x, c.y, c.r, 1.28, 1.7 + i * 2.3, [1, 1, 1], 0));
     course.warps.forEach((w, i) => {
-      quad(8, w.ax, w.ay, WARP_R + 5, 1.8, 1 + i, [1, 1, 1], 0);
-      quad(8, w.bx, w.by, WARP_R + 5, 1.8, 4 + i, [1, 1, 1], 0);
+      quad(8, w.ax, w.ay, WARP_R + 5, 1.8, 1 + i, WARP_TINTS[i % 2]!, 0);
+      quad(8, w.bx, w.by, WARP_R + 5, 1.8, 4 + i, WARP_TINTS[i % 2]!, 0);
     });
     for (let i = 0; i < n; i += 1) {
       const b = course.bodies[i]!;

@@ -13,6 +13,7 @@ import {
   emptySave,
   hanamaruOf,
   hanamaruTotal,
+  hasBall,
   isChapterOpen,
   MAX_HANAMARU,
   nextStageId,
@@ -26,8 +27,8 @@ import {
   type SaveData,
 } from "@/lib/games/galaxy-golf/progress";
 import { playShots, runSliced } from "@/lib/games/galaxy-golf/solver";
-import { findStage, STAGES, type Stage } from "@/lib/games/galaxy-golf/stages";
-import type { Course, Shot } from "@/lib/games/galaxy-golf/types";
+import { findStage, levelOf, stagesOf, type Stage } from "@/lib/games/galaxy-golf/stages";
+import type { Course, Level, Shot } from "@/lib/games/galaxy-golf/types";
 import { lockPageScroll } from "@/lib/scroll-lock";
 import { drawBadges, type BadgeKind } from "./gl";
 import styles from "./galaxy-golf.module.css";
@@ -41,15 +42,26 @@ const DAYS = ["日", "月", "火", "水", "木", "金", "土"];
 /** 曜日の顔ぶれ（FREE_RECIPES の順）に似合う空 */
 const DAY_SKY: ChapterId[] = ["chikuwa", "mikan", "temari", "daifuku", "ume", "chikuwa", "tsukimi"];
 
+type FreeRef = Exclude<CourseRef, { kind: "stage" }>;
 type Space = { course: Course; ace: Shot };
 type Playing = { key: number; data: PlayCourse; rival: Shot[] | null };
 type Challenge = { ref: CourseRef; shots: Shot[] };
 
+const LEVELS: { id: Level; name: string; lead: string }[] = [
+  { id: "normal", name: "ふつう", lead: "星の重力で曲がる球を、フレブルのまつ「いぬの星」まで。" },
+  { id: "hard", name: "むずかしい", lead: "星がふえて、道はせまい。ねらいの線は半分。" },
+];
+
 const chapterOf = (id: ChapterId): Chapter => CHAPTERS.find((c) => c.id === id)!;
+const skyOf = (chapter: Chapter, level: Level) => (level === "hard" ? chapter.hard.sky : chapter.sky);
+const refLevel = (ref: CourseRef): Level => (ref.kind === "stage" ? levelOf(ref.id) : ref.hard ? "hard" : "normal");
+const dailyRef = (date: string, level: Level): FreeRef => ({ kind: "daily", date, ...(level === "hard" ? { hard: true } : {}) });
+const numberRef = (no: number, level: Level): FreeRef => ({ kind: "number", no, ...(level === "hard" ? { hard: true } : {}) });
 
 function stageData(stage: Stage): PlayCourse {
   const chapter = chapterOf(stage.chapter);
-  const no = STAGES.filter((s) => s.chapter === stage.chapter).indexOf(stage) + 1;
+  const level = levelOf(stage.id);
+  const no = stagesOf(level).filter((s) => s.chapter === stage.chapter).indexOf(stage) + 1;
   return {
     ref: { kind: "stage", id: stage.id },
     title: stage.name,
@@ -57,40 +69,44 @@ function stageData(stage: Stage): PlayCourse {
     course: stage.course,
     ace: stage.ace,
     song: chapter.id,
-    sky: chapter.sky,
+    sky: skyOf(chapter, level),
     accent: chapter.accent,
-    seed: CHAPTERS.indexOf(chapter) * 7 + no,
-    easy: chapter.id === "mikan",
+    seed: CHAPTERS.indexOf(chapter) * 7 + no + (level === "hard" ? 43 : 0),
+    easy: level === "normal" && chapter.id === "mikan",
+    level,
   };
 }
 
-function freeData(ref: Exclude<CourseRef, { kind: "stage" }>, space: Space): PlayCourse {
-  const chapter = chapterOf(DAY_SKY[ref.kind === "daily" ? weekdayOf(ref.date) : numberRecipe(ref.no).seed % 7]!);
+function freeData(ref: FreeRef, space: Space): PlayCourse {
+  const level = refLevel(ref);
+  const chapter = chapterOf(DAY_SKY[ref.kind === "daily" ? weekdayOf(ref.date) : numberRecipe(ref.no, level).seed % 7]!);
   const [, m, d] = ref.kind === "daily" ? ref.date.split("-").map(Number) : [];
   return {
     ref,
     title: ref.kind === "daily" ? `${m}月${d}日の銀河` : `銀河 ${ref.no}番`,
-    sub: ref.kind === "daily" ? `きょうの銀河・${dailyRecipe(ref.date).name}` : numberRecipe(ref.no).name,
+    sub: ref.kind === "daily" ? `きょうの銀河・${dailyRecipe(ref.date, level).name}` : numberRecipe(ref.no, level).name,
     course: space.course,
     ace: space.ace,
     song: chapter.id,
-    sky: chapter.sky,
+    sky: skyOf(chapter, level),
     accent: chapter.accent,
-    seed: ref.kind === "daily" ? dailySeed(ref.date) % 97 : ref.no % 97,
+    seed: ref.kind === "daily" ? dailySeed(ref.date, level) % 97 : ref.no % 97,
     easy: false,
+    level,
   };
 }
 
-const spaceKey = (ref: Exclude<CourseRef, { kind: "stage" }>) => (ref.kind === "daily" ? ref.date : `no:${ref.no}`);
+const spaceKey = (ref: FreeRef) => `${refLevel(ref)}:${ref.kind === "daily" ? ref.date : ref.no}`;
 
 /** 作った銀河を覚えておく（同じ番号・同じ日なら、もう一度作らない） */
 const spaces = new Map<string, Space>();
 
-async function makeSpace(ref: Exclude<CourseRef, { kind: "stage" }>, opts: { budgetMs: number; signal: AbortSignal; onProgress?: (n: number) => void }): Promise<Space | null> {
+async function makeSpace(ref: FreeRef, opts: { budgetMs: number; signal: AbortSignal; onProgress?: (n: number) => void }): Promise<Space | null> {
   const key = spaceKey(ref);
   const known = spaces.get(key);
   if (known) return known;
-  const { seed, recipe } = ref.kind === "daily" ? { seed: dailySeed(ref.date), recipe: dailyRecipe(ref.date).recipe } : numberRecipe(ref.no);
+  const level = refLevel(ref);
+  const { seed, recipe } = ref.kind === "daily" ? { seed: dailySeed(ref.date, level), recipe: dailyRecipe(ref.date, level).recipe } : numberRecipe(ref.no, level);
   const made = await runSliced(makeCourse(seed, recipe), opts);
   if (!made) return null;
   const space = { course: made.course, ace: made.ace };
@@ -103,7 +119,7 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [making, setMaking] = useState<{ title: string; shots: number } | null>(null);
-  const [todaySpace, setTodaySpace] = useState<Space | null>(() => spaces.get(today) ?? null);
+  const [todaySpaces, setTodaySpaces] = useState<Partial<Record<Level, Space>>>(() => ({ normal: spaces.get(`normal:${today}`), hard: spaces.get(`hard:${today}`) }));
   const [sheet, setSheet] = useState<"howto" | "letter" | null>(null);
   const [message, setMessage] = useState("");
   const [faces, setFaces] = useState<Map<BadgeKind, string>>(new Map());
@@ -143,18 +159,20 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
 
   // きょうの銀河は、ロビーにいるあいだに少しずつ作っておく（押したらすぐ始まる）
   const inPlay = playing !== null;
+  const { level } = save;
+  const todaySpace = todaySpaces[level] ?? null;
   useEffect(() => {
-    if (todaySpace || inPlay) return;
+    if (!ready || todaySpace || inPlay) return;
     const abort = new AbortController();
     const timer = window.setTimeout(async () => {
-      const space = await makeSpace({ kind: "daily", date: today }, { budgetMs: 5, signal: abort.signal });
-      if (space && !abort.signal.aborted) setTodaySpace(space);
+      const space = await makeSpace(dailyRef(today, level), { budgetMs: 5, signal: abort.signal });
+      if (space && !abort.signal.aborted) setTodaySpaces((s) => ({ ...s, [level]: space }));
     }, 700);
     return () => {
       window.clearTimeout(timer);
       abort.abort();
     };
-  }, [today, todaySpace, inPlay]);
+  }, [today, todaySpace, inPlay, level, ready]);
 
   useEffect(() => (inPlay ? lockPageScroll() : undefined), [inPlay]);
 
@@ -165,6 +183,8 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
 
   const openRef = useCallback(
     async (ref: CourseRef, rival: Shot[] | null) => {
+      // 挑戦状で別の難易度へ行ったら、もどってきたロビーもその難易度にしておく
+      if (refLevel(ref) !== saveRef.current.level) update((s) => ({ ...s, level: refLevel(ref) }));
       if (ref.kind === "stage") {
         const stage = findStage(ref.id);
         if (stage) launch(stageData(stage), rival);
@@ -190,13 +210,14 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
       }
       launch(freeData(ref, space), rival);
     },
-    [launch, today],
+    [launch, today, update],
   );
 
   const finish = useCallback(
     (data: PlayCourse, rec: { score: number; shots: Shot[] }): FinishReport => {
       const before = saveRef.current;
       const { ref } = data;
+      const { level } = data;
       const par = data.course.par;
       const news: string[] = [];
       let old: number | undefined;
@@ -206,35 +227,41 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
         update((s) => recordStage(s, ref.id, rec));
         const after = saveRef.current;
         CHAPTERS.forEach((c, i) => {
-          if (!isChapterOpen(before, i) && isChapterOpen(after, i)) news.push(`「${c.name}」への道がひらけた！`);
+          if (!isChapterOpen(before, i, level) && isChapterOpen(after, i, level)) news.push(`「${c.name}」への道がひらけた！`);
         });
-        const was = hanamaruTotal(before);
-        const now = hanamaruTotal(after);
-        for (const b of BALLS) if (b.need > was && b.need <= now) news.push(`花丸${b.need}こ！ ボール「${b.name}」がとどいた`);
-        const index = STAGES.findIndex((s) => s.id === ref.id);
-        const follow = STAGES[index + 1];
-        if (follow && isChapterOpen(after, CHAPTERS.findIndex((c) => c.id === follow.chapter))) {
-          next = { label: follow.chapter === STAGES[index]!.chapter ? "つぎの銀河へ" : `${chapterOf(follow.chapter).name}へ`, go: () => launch(stageData(follow), null) };
-        } else if (!follow && STAGES.every((s) => after.best[s.id])) news.push("30の銀河をぜんぶクリア！ おめでとう！");
+        for (const b of BALLS) if (!hasBall(before, b) && hasBall(after, b)) news.push(`花丸${b.need}こ！ ボール「${b.name}」がとどいた`);
+        const stages = stagesOf(level);
+        const index = stages.findIndex((s) => s.id === ref.id);
+        const follow = stages[index + 1];
+        if (follow && isChapterOpen(after, CHAPTERS.findIndex((c) => c.id === follow.chapter), level)) {
+          next = { label: follow.chapter === stages[index]!.chapter ? "つぎの銀河へ" : `${chapterOf(follow.chapter).name}へ`, go: () => launch(stageData(follow), null) };
+        } else if (!follow && stages.every((s) => after.best[s.id])) {
+          news.push(level === "hard" ? "「むずかしい」の30の銀河をぜんぶクリア！ おみごと！" : "30の銀河をぜんぶクリア！ つぎは「むずかしい」へ");
+        }
       } else if (ref.kind === "daily") {
-        old = before.daily[ref.date]?.score;
+        old = before[level === "hard" ? "hardDaily" : "daily"][ref.date]?.score;
         // 前の日の銀河は遊べるけれど、連続の記録には入れない
         if (ref.date === today) {
-          update((s) => recordDaily(s, ref.date, { ...rec, par }));
+          const was = dailyStreak(before, today);
+          update((s) => recordDaily(s, ref.date, { ...rec, par }, level));
           const streak = dailyStreak(saveRef.current, today);
-          if (old === undefined && streak > 1) news.push(`きょうの銀河、${streak}日れんぞく！`);
+          if (streak > was && streak > 1) news.push(`きょうの銀河、${streak}日れんぞく！`);
         }
       } else {
-        old = before.numbers[String(ref.no)]?.score;
-        update((s) => recordNumber(s, ref.no, { ...rec, par }));
-        next = { label: "べつの銀河へ", go: () => void openRef({ kind: "number", no: randomNo() }, null) };
+        old = before[level === "hard" ? "hardNumbers" : "numbers"][String(ref.no)]?.score;
+        update((s) => recordNumber(s, ref.no, { ...rec, par }, level));
+        next = { label: "べつの銀河へ", go: () => void openRef(numberRef(randomNo(), level), null) };
       }
       return { isBest: old === undefined || rec.score < old, news, next };
     },
     [launch, openRef, today, update],
   );
 
-  const bestOf = (ref: CourseRef): number | undefined => (ref.kind === "stage" ? save.best[ref.id] : ref.kind === "daily" ? save.daily[ref.date] : save.numbers[String(ref.no)])?.score;
+  const bestOf = (ref: CourseRef): number | undefined => {
+    if (ref.kind === "stage") return save.best[ref.id]?.score;
+    if (ref.kind === "daily") return save[ref.hard ? "hardDaily" : "daily"][ref.date]?.score;
+    return save[ref.hard ? "hardNumbers" : "numbers"][String(ref.no)]?.score;
+  };
 
   const exit = useCallback(() => setPlaying(null), []);
   const onSeen = useCallback((kinds: string[]) => update((s) => ({ ...s, seen: [...new Set([...s.seen, ...kinds])] })), [update]);
@@ -243,7 +270,7 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
 
   return (
     <>
-      <main className={styles.lobby} inert={inPlay}>
+      <main className={styles.lobby} data-level={level} inert={inPlay}>
         <Lobby
           save={save}
           ready={ready}
@@ -255,6 +282,7 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
           onDismissChallenge={() => setChallenge(null)}
           onOpen={openRef}
           onBall={(ball) => update((s) => ({ ...s, ball }))}
+          onLevel={(l) => update((s) => ({ ...s, level: l }))}
           onSheet={setSheet}
           covered={inPlay}
         />
@@ -305,6 +333,7 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
             <li>銀河の時計は、球が飛んでいるあいだだけ進みます。回っている月は、打つまでじっと待っていてくれます。</li>
             <li>すいこまれた・まいごになったときは、もとの場所から打ちなおし。打った数はふえます。</li>
             <li>花丸は、クリアで1つ、パー以内で2つ、スコア1で3つ。花丸をためると、新しいボールがとどきます。</li>
+            <li>「むずかしい」は、銀河が全部ちがいます。ルールは同じで、ねらいの線が半分になります。花丸も、とどくボールも別です。</li>
             <li>飛んでいるあいだ、画面を押しつづけると早送りになります。</li>
             <li>記録はこの端末に保存されます。</li>
           </ul>
@@ -339,6 +368,7 @@ function Lobby({
   onDismissChallenge,
   onOpen,
   onBall,
+  onLevel,
   onSheet,
   covered,
 }: {
@@ -352,18 +382,23 @@ function Lobby({
   onDismissChallenge: () => void;
   onOpen: (ref: CourseRef, rival: Shot[] | null) => void;
   onBall: (id: SaveData["ball"]) => void;
+  onLevel: (level: Level) => void;
   onSheet: (s: "howto" | "letter") => void;
   /** 遊んでいる間は、うしろの見本の絵を止める（画面の資源をゆずる） */
   covered: boolean;
 }) {
   const [no, setNo] = useState("");
-  const total = hanamaruTotal(save);
-  const next = findStage(nextStageId(save))!;
+  const { level } = save;
+  const hard = level === "hard";
+  const total = hanamaruTotal(save, level);
+  const next = findStage(nextStageId(save, level))!;
   const nextData = useMemo(() => stageData(next), [next]);
-  const started = Object.keys(save.best).length > 0;
-  const todayBest = save.daily[today];
+  const started = stagesOf(level).some((s) => save.best[s.id]);
+  const todayBest = save[hard ? "hardDaily" : "daily"][today];
+  const visited = Object.entries(save[hard ? "hardNumbers" : "numbers"]).slice(0, 12);
   const streak = dailyStreak(save, today);
-  const daySky = chapterOf(DAY_SKY[weekdayOf(today)]!);
+  const dayChapter = chapterOf(DAY_SKY[weekdayOf(today)]!);
+  const daySky = skyOf(dayChapter, level);
   const [, month, day] = today.split("-").map(Number);
   const number = /^\d{1,6}$/.test(no) && Number(no) >= 1 ? Number(no) : null;
 
@@ -373,7 +408,7 @@ function Lobby({
         <Link href="/games" className={styles.roundButton} aria-label="ミニゲームにもどる">
           <Icon name="back" />
         </Link>
-        <span className={styles.total} aria-label={`花丸 ${total}こ。ぜんぶで${MAX_HANAMARU}こ`}>
+        <span className={styles.total} aria-label={`${hard ? "むずかしいの" : ""}花丸 ${total}こ。ぜんぶで${MAX_HANAMARU}こ`}>
           <Hanamaru on />
           <b>{ready ? total : "–"}</b>
           <small>／{MAX_HANAMARU}</small>
@@ -388,7 +423,14 @@ function Lobby({
           <span>まんまる</span>
           <span>銀河ゴルフ</span>
         </h1>
-        <p>星の重力で曲がる球を、フレブルのまつ「いぬの星」まで。</p>
+        <div className={styles.levels} role="group" aria-label="難易度">
+          {LEVELS.map((l) => (
+            <button key={l.id} type="button" aria-pressed={level === l.id} disabled={!ready} onClick={() => onLevel(l.id)}>
+              {l.name}
+            </button>
+          ))}
+        </div>
+        <p>{LEVELS.find((l) => l.id === level)!.lead}</p>
       </div>
 
       {message ? <p className={styles.message} role="alert">{message}</p> : null}
@@ -403,7 +445,7 @@ function Lobby({
         <span className={styles.heroGo}>{started ? "つづきから" : "はじめる"}</span>
       </button>
 
-      <button type="button" className={styles.daily} style={{ "--sky-0": daySky.sky[0], "--sky-1": daySky.sky[1], "--sky-2": daySky.sky[2] } as CSSProperties} disabled={!ready} onClick={() => onOpen({ kind: "daily", date: today }, null)}>
+      <button type="button" className={styles.daily} style={{ "--sky-0": daySky[0], "--sky-1": daySky[1], "--sky-2": daySky[2] } as CSSProperties} disabled={!ready} onClick={() => onOpen(dailyRef(today, level), null)}>
         <span className={styles.dailyDate}>
           <small>{month}月</small>
           <b>{day}</b>
@@ -411,7 +453,7 @@ function Lobby({
         </span>
         <span className={styles.dailyText}>
           <b>きょうの銀河</b>
-          <span>{dailyRecipe(today).name}（みんな共通）</span>
+          <span>{hard ? "むずかしい・" : ""}{dailyRecipe(today, level).name}{hard ? "" : "（みんな共通）"}</span>
           <span className={styles.dailyState}>
             {todayBest ? (
               <>
@@ -425,19 +467,20 @@ function Lobby({
           </span>
         </span>
         <span className={styles.dailyPicture}>
-          {todaySpace && !covered ? <GalaxyPreview course={todaySpace.course} sky={daySky.sky} accent={daySky.accent} seed={dailySeed(today) % 97} w={84} h={124} /> : <i>？</i>}
+          {todaySpace && !covered ? <GalaxyPreview key={level} course={todaySpace.course} sky={daySky} accent={dayChapter.accent} seed={dailySeed(today, level) % 97} w={84} h={124} /> : <i>？</i>}
         </span>
       </button>
 
       <section className={styles.chapters} aria-label="30の銀河">
-        <h2>30の銀河</h2>
+        <h2>{hard ? "むずかしい・30の銀河" : "30の銀河"}</h2>
         {CHAPTERS.map((chapter, index) => {
-          const open = isChapterOpen(save, index);
-          const stages = STAGES.filter((s) => s.chapter === chapter.id);
+          const open = isChapterOpen(save, index, level);
+          const sky = skyOf(chapter, level);
+          const stages = stagesOf(level).filter((s) => s.chapter === chapter.id);
           const prev = CHAPTERS[index - 1];
-          const need = prev ? OPEN_NEXT_AT - clearedIn(save, prev.id) : 0;
+          const need = prev ? OPEN_NEXT_AT - clearedIn(save, prev.id, level) : 0;
           return (
-            <article key={chapter.id} className={styles.chapter} data-open={open ? "yes" : ""} style={{ "--accent": chapter.accent, "--sky-0": chapter.sky[0], "--sky-1": chapter.sky[1], "--sky-2": chapter.sky[2] } as CSSProperties}>
+            <article key={chapter.id} className={styles.chapter} data-open={open ? "yes" : ""} style={{ "--accent": chapter.accent, "--sky-0": sky[0], "--sky-1": sky[1], "--sky-2": sky[2] } as CSSProperties}>
               <div className={styles.chapterHead}>
                 <span className={styles.chapterFace}>
                   {/* eslint-disable-next-line @next/next/no-img-element -- その場で描いた絵（data URL） */}
@@ -445,7 +488,7 @@ function Lobby({
                 </span>
                 <span>
                   <h3>{chapter.name}</h3>
-                  <p>{open ? chapter.lead : `${prev!.name}を、あと${need}つクリアするとひらく`}</p>
+                  <p>{open ? (hard ? chapter.hard.lead : chapter.lead) : `${prev!.name}を、あと${need}つクリアするとひらく`}</p>
                 </span>
               </div>
               {open ? (
@@ -470,27 +513,27 @@ function Lobby({
 
       <section className={styles.panel} aria-labelledby="gg-number">
         <h2 id="gg-number">銀河番号</h2>
-        <p>1〜999999 の番号ひとつに、銀河がひとつ。友だちと同じ番号を入れれば、同じ銀河で遊べます。</p>
+        <p>1〜999999 の番号ひとつに、銀河がひとつ。友だちと同じ番号を入れれば、同じ銀河で遊べます。{hard ? "「ふつう」と「むずかしい」では、同じ番号でも別の銀河です。" : ""}</p>
         <form
           className={styles.numberForm}
           onSubmit={(e) => {
             e.preventDefault();
-            if (number) onOpen({ kind: "number", no: number }, null);
+            if (number) onOpen(numberRef(number, level), null);
           }}
         >
           <input value={no} onChange={(e) => setNo(e.target.value.replace(/[０-９]/g, (c) => String(c.charCodeAt(0) - 0xff10)).replace(/\D/g, "").slice(0, 6))} inputMode="numeric" placeholder="すきな数字" aria-label="銀河番号（1から999999）" />
           <button type="submit" className={styles.mainButton} disabled={!number || !ready}>
             行く
           </button>
-          <button type="button" className={styles.subButton} disabled={!ready} onClick={() => onOpen({ kind: "number", no: randomNo() }, null)}>
+          <button type="button" className={styles.subButton} disabled={!ready} onClick={() => onOpen(numberRef(randomNo(), level), null)}>
             おまかせ
           </button>
         </form>
-        {Object.keys(save.numbers).length ? (
+        {visited.length ? (
           <ul className={styles.visited} aria-label="行ったことのある銀河">
-            {Object.entries(save.numbers).slice(0, 12).map(([n, r]) => (
+            {visited.map(([n, r]) => (
               <li key={n}>
-                <button type="button" onClick={() => onOpen({ kind: "number", no: Number(n) }, null)}>
+                <button type="button" onClick={() => onOpen(numberRef(Number(n), level), null)}>
                   {n}番<small>スコア{r.score}</small>
                 </button>
               </li>
@@ -504,7 +547,7 @@ function Lobby({
         <p>花丸をためると、とどきます。飛びかたは、どれも同じ。</p>
         <ul className={styles.balls}>
           {BALLS.map((b) => {
-            const have = total >= b.need;
+            const have = hasBall(save, b);
             return (
               <li key={b.id}>
                 <button type="button" disabled={!have} aria-pressed={save.ball === b.id} onClick={() => onBall(b.id)}>
@@ -512,7 +555,7 @@ function Lobby({
                     <BallPicture id={b.id} size={52} />
                   </span>
                   <b>{have ? b.name : "？？？"}</b>
-                  <small>{have ? b.lead : `花丸${b.need}こ`}</small>
+                  <small>{have ? b.lead : `${b.level === "hard" ? "むずかしいで" : ""}花丸${b.need}こ`}</small>
                 </button>
               </li>
             );
@@ -535,6 +578,7 @@ function ChallengeCard({ challenge, today, onOpen, onDismiss }: { challenge: Cha
   const { ref, shots } = challenge;
   const stage = ref.kind === "stage" ? findStage(ref.id) : null;
   const title = ref.kind === "stage" ? stage?.name : ref.kind === "daily" ? (ref.date === today ? "きょうの銀河" : `${Number(ref.date.slice(5, 7))}月${Number(ref.date.slice(8, 10))}日の銀河`) : `銀河 ${ref.no}番`;
+  const hard = refLevel(ref) === "hard";
   if (!title) return <p className={styles.message}>この挑戦状の銀河は、見つかりませんでした。</p>;
   const score = stage ? playShots(stage.course, shots).score : null;
   return (
@@ -543,7 +587,10 @@ function ChallengeCard({ challenge, today, onOpen, onDismiss }: { challenge: Cha
         <Icon name="close" />
       </button>
       <small>挑戦状がとどいています</small>
-      <b>{title}</b>
+      <b>
+        {title}
+        {hard ? <em className={styles.hardTag}>むずかしい</em> : null}
+      </b>
       <p>{score !== null ? `あいてのスコアは ${score}。これより少なく行けたら勝ち！` : `あいては ${shots.length}打で到着。クリアすると、勝ち負けが出ます。`}</p>
       <button type="button" className={styles.mainButton} onClick={() => onOpen(ref, shots)}>
         うけて立つ
@@ -556,7 +603,7 @@ function LetterSheet({ onClose, onRead }: { onClose: () => void; onRead: (c: Cha
   const [text, setText] = useState("");
   const [bad, setBad] = useState(false);
   const read = () => {
-    const code = /[?&]c=([\w.-]+)/.exec(text)?.[1] ?? /([sdn]\.[\w-]+\.[0-9a-z]+)/.exec(text)?.[1] ?? "";
+    const code = /[?&]c=([\w.-]+)/.exec(text)?.[1] ?? /((?:s|[dn]h?)\.[\w-]+\.[0-9a-z]+)/.exec(text)?.[1] ?? "";
     const c = decodeChallenge(code);
     if (c) onRead(c);
     else setBad(true);

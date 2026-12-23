@@ -37,6 +37,9 @@ export function drawBall(c: C, id: BallId, x: number, y: number, r: number, spin
   if (id === "hotaru") glow(c, r, `rgba(226,255,128,${0.55 + 0.3 * Math.sin(time * 3)})`, 2.7);
   else if (id === "hanabi") glow(c, r, "rgba(255,170,70,0.65)", 2.5);
   else if (id === "tsuki") glow(c, r, "rgba(255,240,180,0.6)", 2.3);
+  else if (id === "suisho") glow(c, r, "rgba(190,165,255,0.6)", 2.3);
+  else if (id === "mirror") glow(c, r, `hsla(${(time * 70) % 360},90%,75%,0.5)`, 2.5);
+  else if (id === "ginga") glow(c, r, "rgba(170,120,255,0.75)", 2.6);
   else glow(c, r, "rgba(255,255,255,0.3)", 1.7);
 
   c.beginPath();
@@ -113,6 +116,58 @@ export function drawBall(c: C, id: BallId, x: number, y: number, r: number, spin
   } else if (id === "hotaru") shaded(c, r, "#ffffff", "#e6ff8a", "#7fae2c");
   else if (id === "hanabi") {
     shaded(c, r, "#fffbe0", "#ffb23e", "#c93a12");
+  } else if (id === "ame") {
+    shaded(c, r, "#ffffff", "#fff1f5", "#e7a9bd");
+    c.rotate(spin);
+    c.strokeStyle = "#f0457d";
+    c.lineWidth = r * 0.2;
+    c.lineCap = "round";
+    c.beginPath();
+    for (let i = 0; i <= 40; i += 1) {
+      const a = i * 0.32;
+      c.lineTo(Math.cos(a) * r * i * 0.024, Math.sin(a) * r * i * 0.024);
+    }
+    c.stroke();
+  } else if (id === "suisho") {
+    shaded(c, r, "#ffffff", "#c9b8ff", "#5b3fb0");
+    c.rotate(spin * 0.3);
+    c.fillStyle = "#fff6c9";
+    c.beginPath();
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i * Math.PI) / 4;
+      const len = r * (i % 2 ? 0.16 : 0.5);
+      c.lineTo(Math.cos(a) * len, Math.sin(a) * len);
+    }
+    c.closePath();
+    c.fill();
+  } else if (id === "mirror") {
+    shaded(c, r, "#ffffff", "#aebcd6", "#3d4766");
+    c.rotate(0.35);
+    for (let row = -2; row <= 2; row += 1) {
+      const half = Math.sqrt(1 - (row * 0.38) ** 2);
+      for (let col = -2; col <= 2; col += 1) {
+        const t = Math.floor(time * 5 + spin * 2) + row * 7 + col * 3;
+        c.fillStyle = `hsla(${(t * 67) % 360},85%,${t % 3 === 0 ? 92 : 68}%,0.8)`;
+        c.fillRect((col * 0.38 - 0.16) * half * r, (row * 0.38 - 0.16) * r, 0.31 * half * r, 0.31 * r);
+      }
+    }
+  } else if (id === "ginga") {
+    shaded(c, r, "#6a4fc0", "#251a63", "#0a0726");
+    c.rotate(spin * 0.5 + time * 0.8);
+    for (let i = 0; i < 26; i += 1) {
+      const k = i / 26;
+      const a = k * 5.2 + (i % 2) * Math.PI;
+      c.fillStyle = i % 3 ? "#ffd9f6" : "#9fe6ff";
+      c.globalAlpha = 1 - k * 0.5;
+      c.beginPath();
+      c.arc(Math.cos(a) * r * k * 0.88, Math.sin(a) * r * k * 0.55, r * (0.17 - k * 0.09), 0, Math.PI * 2);
+      c.fill();
+    }
+    c.globalAlpha = 1;
+    c.fillStyle = "#fffbe6";
+    c.beginPath();
+    c.arc(0, 0, r * 0.2, 0, Math.PI * 2);
+    c.fill();
   } else {
     shaded(c, r, "#fffdf0", "#f7e2a0", "#b8954a");
     c.rotate(spin * 0.4);
