@@ -881,7 +881,7 @@
 }
 
 .scoreTotal {
-  min-width: 84px;
+  min-width: 112px;
 }
 
 .scoreTotal b {
@@ -1213,6 +1213,10 @@
   margin-left: 4px;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
+}
+
+.breakdown li[data-air="yes"] {
+  background: #d9ecff;
 }
 
 .breakdown li[data-rate="yes"] {

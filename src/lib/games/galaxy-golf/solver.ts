@@ -8,6 +8,7 @@
 import { ANGLE_STEPS, BALL_R, POWER_STEPS, STAR_COUNT } from "./config";
 import { datan2, TAU } from "./dmath";
 import { canShoot, createWorld, fly, teeLie, type World } from "./physics";
+import { airOf } from "./points";
 import type { Course, Flight, Lie, Shot } from "./types";
 
 export type Work<T> = Generator<number, T, void>;
@@ -254,23 +255,23 @@ export function* advise(w: World, lie: Lie, taken: number, known: readonly Shot[
   return near ? { shots: [near.shot], cost: 99 } : null;
 }
 
-/** 決めた打ち方のとおりに打ったときの結果（score は、打った数＋とりのこし） */
-export function playShots(course: Course, shots: readonly Shot[]): { ok: boolean; strokes: number; score: number; stars: number; lie: Lie | null; ends: Flight["end"][] } {
+/** 決めた打ち方のとおりに打ったときの結果（score は、打った数＋とりのこし。air は、ゴールした1打が飛んでいた時間） */
+export function playShots(course: Course, shots: readonly Shot[]): { ok: boolean; strokes: number; score: number; air: number; stars: number; lie: Lie | null; ends: Flight["end"][] } {
   const w = createWorld(course);
   let lie = teeLie(course);
   let stars = 0;
   const ends: Flight["end"][] = [];
   for (let i = 0; i < shots.length; i += 1) {
     const shot = shots[i]!;
-    if (!canShoot(lie, shot)) return { ok: false, strokes: i, score: i + missing(stars), stars, lie, ends };
+    if (!canShoot(lie, shot)) return { ok: false, strokes: i, score: i + missing(stars), air: 0, stars, lie, ends };
     const f = fly(w, lie, shot, stars);
     ends.push(f.end);
-    if (f.end === "goal") return { ok: true, strokes: i + 1, score: i + 1 + missing(stars | f.stars), stars: stars | f.stars, lie: f.lie, ends };
+    if (f.end === "goal") return { ok: true, strokes: i + 1, score: i + 1 + missing(stars | f.stars), air: airOf(f.time), stars: stars | f.stars, lie: f.lie, ends };
     if (f.end === "rest") {
       stars |= f.stars;
       lie = f.lie!;
     }
     // のみこまれた・まいごのときは、もとの場所から（銀河の時計ももどる）
   }
-  return { ok: false, strokes: shots.length, score: shots.length + missing(stars), stars, lie, ends };
+  return { ok: false, strokes: shots.length, score: shots.length + missing(stars), air: 0, stars, lie, ends };
 }

@@ -26,6 +26,7 @@ import {
   recordStage,
   saveKey,
   stringifySave,
+  type BestRecord,
   type SaveData,
 } from "@/lib/games/galaxy-golf/progress";
 import { playShots, runSliced } from "@/lib/games/galaxy-golf/solver";
@@ -218,16 +219,16 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
   );
 
   const finish = useCallback(
-    (data: PlayCourse, rec: { score: number; shots: Shot[] }): FinishReport => {
+    (data: PlayCourse, rec: BestRecord): FinishReport => {
       const before = saveRef.current;
       const { ref } = data;
       const { level, rate } = data;
       const par = data.course.par;
       const news: string[] = [];
-      let old: number | undefined;
+      let old: BestRecord | undefined;
       let next: FinishReport["next"] = null;
       if (ref.kind === "stage") {
-        old = before.best[ref.id]?.score;
+        old = before.best[ref.id];
         update((s) => recordStage(s, ref.id, rec));
         const after = saveRef.current;
         CHAPTERS.forEach((c, i) => {
@@ -243,7 +244,7 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
           news.push(level === "hard" ? "「むずかしい」の30の銀河をぜんぶクリア！ おみごと！" : "30の銀河をぜんぶクリア！ つぎは「むずかしい」へ");
         }
       } else if (ref.kind === "daily") {
-        old = before[level === "hard" ? "hardDaily" : "daily"][ref.date]?.score;
+        old = before[level === "hard" ? "hardDaily" : "daily"][ref.date];
         // 前の日の銀河は遊べるけれど、連続の記録には入れない
         if (ref.date === today) {
           const was = dailyStreak(before, today);
@@ -252,25 +253,25 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
           if (streak > was && streak > 1) news.push(`きょうの銀河、${streak}日れんぞく！`);
         }
       } else {
-        old = before[level === "hard" ? "hardNumbers" : "numbers"][String(ref.no)]?.score;
+        old = before[level === "hard" ? "hardNumbers" : "numbers"][String(ref.no)];
         update((s) => recordNumber(s, ref.no, { ...rec, par, rate }, level));
         next = { label: "べつの銀河へ", go: () => void openRef(numberRef(randomNo(), level), null) };
       }
-      return { isBest: old === undefined || pointsOf(rec.score, rate) > pointsOf(old, rate), news, next };
+      return { isBest: old === undefined || pointsOf(rec, rate) > pointsOf(old, rate), news, next };
     },
     [launch, openRef, today, update],
   );
 
-  const bestOf = (ref: CourseRef): number | undefined => {
-    if (ref.kind === "stage") return save.best[ref.id]?.score;
-    if (ref.kind === "daily") return save[ref.hard ? "hardDaily" : "daily"][ref.date]?.score;
-    return save[ref.hard ? "hardNumbers" : "numbers"][String(ref.no)]?.score;
+  const bestOf = (ref: CourseRef): BestRecord | undefined => {
+    if (ref.kind === "stage") return save.best[ref.id];
+    if (ref.kind === "daily") return save[ref.hard ? "hardDaily" : "daily"][ref.date];
+    return save[ref.hard ? "hardNumbers" : "numbers"][String(ref.no)];
   };
 
   const exit = useCallback(() => setPlaying(null), []);
   const onSeen = useCallback((kinds: string[]) => update((s) => ({ ...s, seen: [...new Set([...s.seen, ...kinds])] })), [update]);
   const onStroke = useCallback(() => update((s) => ({ ...s, strokes: s.strokes + 1 })), [update]);
-  const onFinish = useCallback((rec: { score: number; shots: Shot[] }) => finish(playing!.data, rec), [finish, playing]);
+  const onFinish = useCallback((rec: BestRecord) => finish(playing!.data, rec), [finish, playing]);
 
   return (
     <>
@@ -465,8 +466,8 @@ function Lobby({
           <span className={styles.dailyState}>
             {todayBest ? (
               <>
-                <HanamaruRow count={hanamaruOf(todayBest.score, todayBest.par)} />
-                {todayRate ? `${formatPoints(pointsOf(todayBest.score, todayRate))}点` : "クリア"}
+                <HanamaruRow count={hanamaruOf(todayBest, todayBest.par)} />
+                {todayRate ? `${formatPoints(pointsOf(todayBest, todayRate))}点` : "クリア"}
               </>
             ) : (
               "まだ遊んでいません"
@@ -510,10 +511,10 @@ function Lobby({
                     const best = save.best[s.id];
                     return (
                       <li key={s.id}>
-                        <button type="button" disabled={!ready} onClick={() => onOpen({ kind: "stage", id: s.id }, null)} data-next={s.id === next.id ? "yes" : ""} aria-label={`${chapter.name} ${i + 1}、${s.name}、難しさ${s.rate}倍${best ? `。ベスト${pointsOf(best.score, s.rate)}点` : "。まだクリアしていません"}`}>
+                        <button type="button" disabled={!ready} onClick={() => onOpen({ kind: "stage", id: s.id }, null)} data-next={s.id === next.id ? "yes" : ""} aria-label={`${chapter.name} ${i + 1}、${s.name}、難しさ${s.rate}倍${best ? `。ベスト${pointsOf(best, s.rate)}点` : "。まだクリアしていません"}`}>
                           <b>{i + 1}</b>
-                          <HanamaruRow count={hanamaruOf(best?.score, s.course.par)} label={false} />
-                          <small data-best={best ? "yes" : ""}>{best ? formatPoints(pointsOf(best.score, s.rate)) : `点${formatRate(s.rate)}`}</small>
+                          <HanamaruRow count={hanamaruOf(best, s.course.par)} label={false} />
+                          <small data-best={best ? "yes" : ""}>{best ? formatPoints(pointsOf(best, s.rate)) : `点${formatRate(s.rate)}`}</small>
                         </button>
                       </li>
                     );
@@ -548,7 +549,7 @@ function Lobby({
             {visited.map(([n, r]) => (
               <li key={n}>
                 <button type="button" onClick={() => onOpen(numberRef(Number(n), level), null)}>
-                  {n}番<small>{r.rate ? `${formatPoints(pointsOf(r.score, r.rate))}点` : "クリア"}</small>
+                  {n}番<small>{r.rate ? `${formatPoints(pointsOf(r, r.rate))}点` : "クリア"}</small>
                 </button>
               </li>
             ))}
@@ -594,7 +595,7 @@ function ChallengeCard({ challenge, today, onOpen, onDismiss }: { challenge: Cha
   const title = ref.kind === "stage" ? stage?.name : ref.kind === "daily" ? (ref.date === today ? "きょうの銀河" : `${Number(ref.date.slice(5, 7))}月${Number(ref.date.slice(8, 10))}日の銀河`) : `銀河 ${ref.no}番`;
   const hard = refLevel(ref) === "hard";
   if (!title) return <p className={styles.message}>この挑戦状の銀河は、見つかりませんでした。</p>;
-  const points = stage ? pointsOf(playShots(stage.course, shots).score, stage.rate) : null;
+  const points = stage ? pointsOf(playShots(stage.course, shots), stage.rate) : null;
   return (
     <section className={styles.letter} aria-label="とどいた挑戦状">
       <button type="button" className={styles.closeButton} onClick={onDismiss} aria-label="挑戦状をしまう">

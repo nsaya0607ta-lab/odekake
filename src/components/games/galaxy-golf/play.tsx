@@ -5,8 +5,8 @@ import type { ChapterId } from "@/lib/games/galaxy-golf/chapters";
 import { encodeChallenge, MAX_CODE_SHOTS, type CourseRef } from "@/lib/games/galaxy-golf/code";
 import { BODIES, GUIDE_SECONDS_EASY, GUIDE_SECONDS_HARD, STAR_COUNT, type BodyKind } from "@/lib/games/galaxy-golf/config";
 import { createWorld } from "@/lib/games/galaxy-golf/physics";
-import { ACE_BONUS, formatPoints, formatRate, GOAL_POINTS, KONPEITO_POINTS, LEAST_POINTS, pointsOf, STROKE_COST } from "@/lib/games/galaxy-golf/points";
-import { hanamaruOf, type BallId } from "@/lib/games/galaxy-golf/progress";
+import { ACE_BONUS, AIR_FULL_SECONDS, AIR_MAX_POINTS, AIR_POINTS, airPoints, formatAir, formatPoints, formatRate, GOAL_POINTS, KONPEITO_POINTS, LEAST_POINTS, pointsOf, STROKE_COST, targetOf } from "@/lib/games/galaxy-golf/points";
+import { hanamaruOf, type BallId, type BestRecord } from "@/lib/games/galaxy-golf/progress";
 import { advise, countBits, missing, playShots, runSliced } from "@/lib/games/galaxy-golf/solver";
 import type { Course, Level, Shot } from "@/lib/games/galaxy-golf/types";
 import { getBgmVolume, getTapVolume, setBgmVolume, setTapVolume } from "@/lib/sound-settings";
@@ -101,6 +101,12 @@ export function HowToPlay() {
         <span>1打で金平糖をぜんぶ取って着くと、さらに＋{ACE_BONUS}点。どの銀河にも、かならず一筆書きの打ち方がある。</span>
       </li>
       <li>
+        <b>長く飛んで着くほど、点がふえる</b>
+        <span>
+          いぬの星に着いた1打が、飛んでいた時間。1秒ごとに＋{AIR_POINTS}点、{AIR_FULL_SECONDS}秒で＋{AIR_MAX_POINTS}点まで。まっすぐ入れるより、星をぐるっと回してから入れるとお得。
+        </span>
+      </li>
+      <li>
         <b>難しい銀河ほど、点が大きい</b>
         <span>最後に、銀河ごとの難しさ（×1.1〜×4.4くらい）をかける。画面の上の「点×2.0」が、その数字。</span>
       </li>
@@ -117,7 +123,7 @@ function Konpeito({ index, on }: { index: number; on: boolean }) {
 }
 
 /** 点の内わけ */
-function PointsBreakdown({ strokes, hints, konpeito, rate }: { strokes: number; hints: number; konpeito: number; rate: number }) {
+function PointsBreakdown({ strokes, hints, konpeito, air, rate }: { strokes: number; hints: number; konpeito: number; air: number; rate: number }) {
   const over = (strokes + hints - 1) * STROKE_COST;
   const base = GOAL_POINTS + konpeito * KONPEITO_POINTS - over;
   const ace = over === 0 && konpeito === STAR_COUNT;
@@ -154,6 +160,11 @@ function PointsBreakdown({ strokes, hints, konpeito, rate }: { strokes: number; 
           ) : null}
         </>
       )}
+      {airPoints(air) ? (
+        <li data-air="yes">
+          飛行{formatAir(air)}<b>＋{airPoints(air)}</b>
+        </li>
+      ) : null}
       <li data-rate="yes">
         難しさ<b>{formatRate(rate)}</b>
       </li>
@@ -178,7 +189,7 @@ export function GalaxyPlay({
 }: {
   data: PlayCourse;
   ball: BallId;
-  best: number | undefined;
+  best: BestRecord | undefined;
   seen: readonly string[];
   rival: Shot[] | null;
   dogs: Record<DogPose, string>;
@@ -186,7 +197,7 @@ export function GalaxyPlay({
   showHowTo: boolean;
   onSeen: (kinds: string[]) => void;
   onStroke: () => void;
-  onFinish: (rec: { score: number; shots: Shot[] }) => FinishReport;
+  onFinish: (rec: BestRecord) => FinishReport;
   onExit: () => void;
 }) {
   const glRef = useRef<HTMLCanvasElement>(null);
@@ -198,10 +209,10 @@ export function GalaxyPlay({
   const sceneRef = useRef<GalaxyScene | null>(null);
   const audioRef = useRef<GalaxyAudio | null>(null);
 
-  const [run, setRun] = useState<Omit<RunState, "lie">>({ shots: [], got: 0, hints: 0, done: false });
+  const [run, setRun] = useState<Omit<RunState, "lie">>({ shots: [], got: 0, hints: 0, done: false, air: 0 });
   const [flying, setFlying] = useState(false);
   const [watching, setWatching] = useState(false);
-  const [result, setResult] = useState<(FinishReport & { score: number; strokes: number; got: number; hints: number; shots: Shot[] }) | null>(null);
+  const [result, setResult] = useState<(FinishReport & BestRecord & { strokes: number; got: number; hints: number }) | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
   const [fresh] = useState(() => starKindsOf(data.course).filter((k) => !seen.includes(k)));
   const [sheet, setSheet] = useState<SheetName>(() => (showHowTo || fresh.length ? "intro" : null));
@@ -219,8 +230,10 @@ export function GalaxyPlay({
   const { rate } = data;
   const strokes = run.shots.length + run.hints;
   // 「この1打で着いたら」の点。飛んでいる球・着いた球はもう打った数に入っているので、つぎを打つ前だけ1打たす
-  const now = pointsOf(strokes + (flying || run.done ? 0 : 1) + missing(run.got), rate);
-  const goalLine = pointsOf(par, rate);
+  const airing = flying || run.done;
+  const nowScore = strokes + (airing ? 0 : 1) + missing(run.got);
+  const now = pointsOf({ score: nowScore, air: airing ? run.air : 0 }, rate);
+  const goalLine = targetOf(par, rate);
 
   // 遊ぶ画面そのもの
   useEffect(() => {
@@ -248,22 +261,23 @@ export function GalaxyPlay({
         el.textContent = info ? (info.ok ? `向き ${(info.shot.a / 10).toFixed(1)}°　強さ ${info.shot.p}` : "そちらは地面です") : "";
       },
       onState: (state, isFlying) => {
-        setRun({ shots: state.shots, got: state.got, hints: state.hints, done: state.done });
+        setRun({ shots: state.shots, got: state.got, hints: state.hints, done: state.done, air: state.air });
         setFlying(isFlying);
         if (isFlying) props.current.onStroke();
       },
       onStar: (got) => setRun((r) => ({ ...r, got })),
+      onAir: (air) => setRun((r) => ({ ...r, air })),
       onLanded: (end) => {
         if (end === "rest") setHintShot(null);
         setAnnounce(end === "rest" ? "着地しました" : end === "hole" ? "くろまめホールにすいこまれました。もとの場所から打ちなおし" : "まいごになりました。もとの場所から打ちなおし");
       },
       onGoal: (state) => {
         const total = state.shots.length + state.hints + missing(state.got);
-        const report = props.current.onFinish({ score: total, shots: state.shots });
+        const report = props.current.onFinish({ score: total, air: state.air, shots: state.shots });
         setCleared(true);
         setHintShot(null);
-        setResult({ ...report, score: total, strokes: state.shots.length, got: state.got, hints: state.hints, shots: state.shots });
-        setAnnounce(`ゴール。${pointsOf(total, data.rate)}点`);
+        setResult({ ...report, score: total, air: state.air, strokes: state.shots.length, got: state.got, hints: state.hints, shots: state.shots });
+        setAnnounce(`ゴール。${pointsOf({ score: total, air: state.air }, data.rate)}点`);
       },
       onWatchEnd: () => setWatching(false),
     });
@@ -298,7 +312,7 @@ export function GalaxyPlay({
   }, [sheet, mapOpen, thinking]);
 
   // 結果が出たら、花丸を順に押す・相手の軌道を出す
-  const stamps = result ? hanamaruOf(result.score, par) : 0;
+  const stamps = result ? hanamaruOf(result, par) : 0;
   useEffect(() => {
     if (!result) return;
     const timers = Array.from({ length: stamps }, (_, i) => window.setTimeout(() => audioRef.current?.stamp(i), 260 + i * 260));
@@ -388,8 +402,8 @@ export function GalaxyPlay({
     return [e.pointerId, e.clientX - box.left, e.clientY - box.top];
   };
 
-  const rivalPoints = rival ? pointsOf(playShots(data.course, rival).score, rate) : null;
-  const points = result ? pointsOf(result.score, rate) : 0;
+  const rivalPoints = rival ? pointsOf(playShots(data.course, rival), rate) : null;
+  const points = result ? pointsOf(result, rate) : 0;
   const firstTouch = data.easy && data.ref.kind === "stage" && data.ref.id === "mikan-1" && run.shots.length === 0 && !sheet && !mapOpen && !watching && best === undefined;
   const idle = !flying && !watching && thinking === null;
 
@@ -438,7 +452,7 @@ export function GalaxyPlay({
           </button>
         </div>
         {mapOpen || result ? null : (
-          <div className={styles.score} role="status" aria-label={`打った数${strokes}、取った金平糖${countBits(run.got)}、この1打で着くと${now}点、目標${goalLine}点`}>
+          <div className={styles.score} role="status" aria-live={flying ? "off" : "polite"} aria-label={`打った数${strokes}、取った金平糖${countBits(run.got)}、${airing ? `飛行${formatAir(run.air)}、いま着くと` : "この1打で着くと"}${now}点、目標${goalLine}点`}>
             <span className={styles.scorePart}>
               <small>打った数</small>
               <b>{strokes}</b>
@@ -452,10 +466,10 @@ export function GalaxyPlay({
               </span>
             </span>
             <span className={`${styles.scorePart} ${styles.scoreTotal}`}>
-              <small>この1打で着くと</small>
-              <b key={now}>
+              <small>{airing ? `飛行${formatAir(run.air)}・いま着くと` : "この1打で着くと"}</small>
+              <b key={nowScore}>
                 {formatPoints(now)}
-                <small>点</small>
+                <small>{airing ? "点" : "点〜"}</small>
               </b>
             </span>
             <span className={styles.par}>
@@ -509,8 +523,8 @@ export function GalaxyPlay({
                 ))}
               </div>
               <div className={styles.resultScore}>
-                <strong>{result.score === 1 ? "一筆書き！" : result.score <= par ? "目標クリア！" : "クリア！"}</strong>
-                <span>{result.score <= par ? `${result.strokes}打で到着` : `目標は${formatPoints(goalLine)}点`}</span>
+                <strong>{stamps === 3 ? "一筆書き！" : stamps === 2 ? "目標クリア！" : "クリア！"}</strong>
+                <span>{stamps >= 2 ? `${result.strokes}打で到着` : `目標は${formatPoints(goalLine)}点`}</span>
               </div>
               <div className={styles.resultNumber}>
                 <b>
@@ -520,7 +534,7 @@ export function GalaxyPlay({
                 {result.isBest && best !== undefined ? <em>ベスト！</em> : null}
               </div>
             </div>
-            <PointsBreakdown strokes={result.strokes} hints={result.hints} konpeito={countBits(result.got)} rate={rate} />
+            <PointsBreakdown strokes={result.strokes} hints={result.hints} konpeito={countBits(result.got)} air={result.air} rate={rate} />
             {rivalPoints !== null ? (
               <p className={styles.versus} data-win={points > rivalPoints ? "win" : points === rivalPoints ? "even" : "lose"}>
                 {points > rivalPoints ? "あなたの勝ち！" : points === rivalPoints ? "ひきわけ！" : "あいての勝ち"}
@@ -537,7 +551,7 @@ export function GalaxyPlay({
                 </button>
               ) : null}
               <button type="button" className={result.next ? styles.subButton : styles.mainButton} onClick={restart}>
-                {result.score > 1 ? "もっと高い点へ" : "もう一度"}
+                {result.score > 1 ? "もっと高い点へ" : airPoints(result.air) < AIR_MAX_POINTS ? "もっと長く飛ばす" : "もう一度"}
               </button>
             </div>
             <div className={styles.tools}>
@@ -640,12 +654,12 @@ export function GalaxyPlay({
   );
 }
 
-function ShareSheet({ data, result, onClose }: { data: PlayCourse; result: { score: number; hints: number; shots: Shot[] }; onClose: () => void }) {
+function ShareSheet({ data, result, onClose }: { data: PlayCourse; result: BestRecord & { hints: number }; onClose: () => void }) {
   const [done, setDone] = useState("");
   const blocked = result.hints > 0 ? "ヒントを使わずにクリアした回は、挑戦状にできます。" : result.shots.length > MAX_CODE_SHOTS ? `${MAX_CODE_SHOTS}打までの回を、挑戦状にできます。` : "";
   const code = blocked ? "" : encodeChallenge(data.ref, result.shots);
   const url = code ? `${window.location.origin}/games/galaxy-golf?c=${code}` : "";
-  const text = `まんまる銀河ゴルフ「${data.title}」${data.level === "hard" ? "（むずかしい）" : ""}で${formatPoints(pointsOf(result.score, data.rate))}点！ この銀河、何点とれる？`;
+  const text = `まんまる銀河ゴルフ「${data.title}」${data.level === "hard" ? "（むずかしい）" : ""}で${formatPoints(pointsOf(result, data.rate))}点！ この銀河、何点とれる？`;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(`${text}\n${url}`);
@@ -669,7 +683,7 @@ function ShareSheet({ data, result, onClose }: { data: PlayCourse; result: { sco
       ) : (
         <>
           <p className={styles.sheetText}>
-            「{data.title}」で<b>{formatPoints(pointsOf(result.score, data.rate))}点</b>の打ち方を送ります。相手がクリアすると、あなたの軌道が相手の画面にそっくり再現されて、勝ち負けが出ます。
+            「{data.title}」で<b>{formatPoints(pointsOf(result, data.rate))}点</b>の打ち方を送ります。相手がクリアすると、あなたの軌道が相手の画面にそっくり再現されて、勝ち負けが出ます。
           </p>
           <div className={styles.resultButtons}>
             {typeof navigator.share === "function" ? (
