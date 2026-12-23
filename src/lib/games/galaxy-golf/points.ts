@@ -3,26 +3,48 @@
  * =============================================================
  * 画面に出す点は、ゴール 700 ＋ 金平糖1つ 100 − 2打めからの1打ごとに 100（ヒントも1打ぶん）。
  * 1打で金平糖をぜんぶ取ってゴール（一筆書き）なら、さらに ＋500。何回打っても、ゴールすれば 100 は残る。
- * それに、コースの難しさ（rate。×1.1〜×4.4 くらい）をかける。
+ * それに「飛行」の点をたす：ゴールした1打が飛んでいた時間、1秒ごとに 50（10秒で 500 まで）。
+ * さいごに、コースの難しさ（rate。×1.1〜×4.4 くらい）をかける。
  *
- * 計算の中・記録・花丸では「手数」（打った数＋ヒント＋取りのこした金平糖。少ないほどいい）を使う。
- * 金平糖1つと1打を同じ 100 点にしてあるので、点は手数だけで決まり、順番もぴったり逆になる
- * （解析・パー・ヒント・前の記録・挑戦状が、点数とくいちがわない）。どちらかだけ変えないこと。
+ * 計算の中では「手数」（打った数＋ヒント＋取りのこした金平糖。少ないほどいい）を使う。
+ * 金平糖1つと1打を同じ 100 点にしてあるので、飛行のほかの点は手数だけで決まる
+ * （解析・パー・ヒントが、点数とくいちがわない）。どちらかだけ変えないこと。
+ * 飛行の点は、一筆書きの 500 をこえないようにする（一筆書きが、いつもいちばん高い点になるように）。
  */
 import { STAR_COUNT } from "./config";
 import type { Level } from "./types";
+
+/** 着いたときの成績。score は手数、air はゴールした1打が飛んでいた時間（0.1秒きざみの整数。わからないときは 0） */
+export type Outcome = { score: number; air: number };
 
 export const GOAL_POINTS = 700;
 export const KONPEITO_POINTS = 100;
 export const STROKE_COST = 100;
 export const ACE_BONUS = 500;
 export const LEAST_POINTS = 100;
+/** 飛行1秒の点と、いちばん多くもらえる秒数 */
+export const AIR_POINTS = 50;
+export const AIR_FULL_SECONDS = 10;
+export const AIR_MAX_POINTS = AIR_POINTS * AIR_FULL_SECONDS;
 
-/** 手数（打った数＋ヒント＋取りのこし）から、点数 */
-export function pointsOf(count: number, rate: number): number {
-  const base = count <= 1 ? GOAL_POINTS + KONPEITO_POINTS * STAR_COUNT + ACE_BONUS : Math.max(LEAST_POINTS, GOAL_POINTS + KONPEITO_POINTS * STAR_COUNT - STROKE_COST * (count - 1));
-  return Math.round(base * rate);
+/** 秒 → 0.1秒きざみの整数（切りすて） */
+export const airOf = (seconds: number): number => Math.floor(seconds * 10 + 1e-6);
+/** 飛行の点。0.2秒ごとに 10 点ずつふえる */
+export const airPoints = (air: number): number => Math.min(AIR_MAX_POINTS, Math.floor((air * AIR_POINTS) / 100) * 10);
+
+/** 成績から、点数 */
+export function pointsOf({ score, air }: Outcome, rate: number): number {
+  const base = score <= 1 ? GOAL_POINTS + KONPEITO_POINTS * STAR_COUNT + ACE_BONUS : Math.max(LEAST_POINTS, GOAL_POINTS + KONPEITO_POINTS * STAR_COUNT - STROKE_COST * (score - 1));
+  return Math.round((base + airPoints(air)) * rate);
 }
+
+/**
+ * 「目標」に入れておく飛行の時間（1.5秒）。手がぶれるボットが、飛行の点ができる前と同じくらいの割合で
+ * 目標に届くところに決めた（0 だと、金平糖なしでまっすぐ入れるだけで届いてしまう銀河がある）
+ */
+export const TARGET_AIR = 15;
+/** 「目標」の点：手数がパーで、飛行が 1.5秒のときの点 */
+export const targetOf = (par: number, rate: number): number => pointsOf({ score: par, air: TARGET_AIR }, rate);
 
 /**
  * コースの難しさ。手が少しぶれる人が「一筆書き・2打ぶん以内・3打ぶん以内」で決められる見込み（solver.ts）が、低いほど大きい。
@@ -34,4 +56,5 @@ export function rateOf(level: Level, sure: { aceSure: number; sure2: number; sur
 }
 
 export const formatPoints = (points: number): string => points.toLocaleString("ja-JP");
+export const formatAir = (air: number): string => `${(air / 10).toFixed(1)}秒`;
 export const formatRate = (rate: number): string => `×${rate.toFixed(1)}`;

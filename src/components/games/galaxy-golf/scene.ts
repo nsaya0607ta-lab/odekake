@@ -7,8 +7,9 @@
  */
 import { ANGLE_STEPS, BALL_R, DT, FIELD, GUIDE_SECONDS, POWER_STEPS, STAR_COUNT } from "@/lib/games/galaxy-golf/config";
 import { canShoot, createWorld, fly, liePoint, setClock, teeLie, type World } from "@/lib/games/galaxy-golf/physics";
+import { AIR_FULL_SECONDS, airOf } from "@/lib/games/galaxy-golf/points";
 import type { BallId } from "@/lib/games/galaxy-golf/progress";
-import { BALLS } from "@/lib/games/galaxy-golf/progress";
+import { BALLS, hanamaruOf } from "@/lib/games/galaxy-golf/progress";
 import { countBits, missing, wrapAngle } from "@/lib/games/galaxy-golf/solver";
 import type { Course, FlightEnd, FlightTrace, Lie, Shot } from "@/lib/games/galaxy-golf/types";
 import type { GalaxyAudio } from "./audio";
@@ -19,7 +20,7 @@ import { DOG_POSES, type DogPose } from "./poses";
 export type { DogPose };
 
 /** hints は、ヒントを見た回数（1回につき、1打ぶんの点がへる） */
-export type RunState = { lie: Lie; got: number; shots: Shot[]; hints: number; /** いぬの星に着いた */ done: boolean };
+export type RunState = { lie: Lie; got: number; shots: Shot[]; hints: number; /** いぬの星に着いた */ done: boolean; /** 着いた1打が飛んでいた時間（0.1秒きざみの整数） */ air: number };
 export type AimInfo = { shot: Shot; ok: boolean };
 
 export type SceneOptions = {
@@ -38,6 +39,8 @@ export type SceneOptions = {
   onState?: (state: RunState, flying: boolean) => void;
   /** 飛んでいるとちゅうで金平糖を取ったとき（まいごになったら、onState でもとにもどる） */
   onStar?: (got: number) => void;
+  /** 飛んでいるあいだ、0.2秒ごとに（0.1秒きざみの整数） */
+  onAir?: (air: number) => void;
   onLanded?: (end: FlightEnd) => void;
   onGoal?: (state: RunState) => void;
   onWatchEnd?: () => void;
@@ -47,7 +50,7 @@ type Insets = { top: number; bottom: number };
 type Spark = { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; color: string; kind: "dot" | "paper" | "ring" | "star"; spin: number };
 type Float = { text: string; x: number; y: number; t: number; color: string; big: boolean };
 type Trick = { i: number; text: string; big: boolean };
-type Playing = { trace: FlightTrace; t: number; event: number; tricks: Trick[]; trick: number; got: number; watch: boolean; from: Lie; lowAt: number };
+type Playing = { trace: FlightTrace; t: number; event: number; tricks: Trick[]; trick: number; got: number; watch: boolean; from: Lie; lowAt: number; /** もう知らせた飛行の時間 */ air: number };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
@@ -122,6 +125,7 @@ export class GalaxyScene {
   private pause = 0;
   private after: (() => void) | null = null;
   private finished = false;
+  private air = 0;
   private hold = false;
   private locked = false;
 
@@ -203,7 +207,7 @@ export class GalaxyScene {
   }
 
   get state(): RunState {
-    return { lie: this.lie, got: this.got, shots: [...this.shots], hints: this.hints, done: this.finished };
+    return { lie: this.lie, got: this.got, shots: [...this.shots], hints: this.hints, done: this.finished, air: this.air };
   }
 
   /** はじめから */
@@ -212,6 +216,7 @@ export class GalaxyScene {
     this.pause = 0;
     this.after = null;
     this.finished = false;
+    this.air = 0;
     this.lie = teeLie(this.o.course);
     this.got = 0;
     this.shots = [];
@@ -409,7 +414,7 @@ export class GalaxyScene {
         }
       }
     }
-    this.play = { trace, t: 0, event: 0, tricks: findTricks(this.world, trace), trick: 0, got, watch, from, lowAt };
+    this.play = { trace, t: 0, event: 0, tricks: findTricks(this.world, trace), trick: 0, got, watch, from, lowAt, air: 0 };
     this.trail = [];
     this.o.audio?.shoot(shot.p);
     const x = trace.xs[0]!;
@@ -498,13 +503,23 @@ export class GalaxyScene {
     const { trace } = p;
     const audio = this.o.audio;
     const left = trace.time - p.t;
-    let rate = this.hold ? 3.2 : trace.time > 6 && p.t > 5 ? 1.7 : 1;
+    let rate = this.hold ? 3.2 : p.t > AIR_FULL_SECONDS && left > 1 ? 1.7 : 1;
     if (!this.hold && !this.calm && trace.end === "goal" && left < 0.42 && trace.time > 0.9) rate = 0.42;
     p.t = Math.min(trace.time, p.t + dt * rate);
     const i = Math.min(trace.n - 1, Math.floor(p.t / DT));
     const x = trace.xs[i]!;
     const y = trace.ys[i]!;
     this.clock = trace.t0 + p.t;
+
+    // 飛行の時間：0.2秒ごとに知らせる（点も、そのたびにふえる）
+    const air = airOf(p.t);
+    if (!p.watch && Math.floor(air / 2) > Math.floor(p.air / 2)) {
+      for (const at of [AIR_FULL_SECONDS / 2, AIR_FULL_SECONDS]) {
+        if (p.air < at * 10 && air >= at * 10) this.say(`${at}秒飛行！`, x, y - 24, at === AIR_FULL_SECONDS ? "#ffe07a" : "#bfe9ff", at === AIR_FULL_SECONDS);
+      }
+      p.air = air;
+      this.o.onAir?.(air);
+    }
 
     // 重力の声
     if (i > 0) {
@@ -590,9 +605,9 @@ export class GalaxyScene {
       this.got = p.got;
       this.lie = trace.lie!;
       this.finished = true;
+      this.air = airOf(trace.time);
       this.hint = null;
-      const count = this.shots.length + this.hints + missing(this.got);
-      this.celebrate(trace, count === 1 ? 3 : count <= this.o.course.par ? 2 : 1, false);
+      this.celebrate(trace, hanamaruOf({ score: this.shots.length + this.hints + missing(this.got), air: this.air }, this.o.course.par) || 1, false);
       this.o.onState?.(this.state, false);
       this.pause = 1.45;
       this.after = () => this.o.onGoal?.(this.state);

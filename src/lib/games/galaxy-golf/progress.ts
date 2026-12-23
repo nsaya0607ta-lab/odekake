@@ -4,13 +4,14 @@
  * ベストは「打ち方」ごと覚える。読むときに物理で計算しなおせるので、こわれた記録はそのまま捨てられる。
  */
 import { CHAPTERS, STAGES_PER_CHAPTER, type ChapterId } from "./chapters";
-import { pointsOf } from "./points";
 import { decodeShots, encodeShots } from "./code";
+import { pointsOf, TARGET_AIR, targetOf, type Outcome } from "./points";
+import { playShots } from "./solver";
 import { findStage, stagesOf } from "./stages";
 import type { Level, Shot } from "./types";
 
-/** score は手数（打った数＋ヒント＋取りのこし。少ないほどいい）。画面には points.ts で点数にして出す */
-export type BestRecord = { score: number; shots: Shot[] };
+/** score は手数（打った数＋ヒント＋取りのこし。少ないほどいい）、air は飛行の時間。画面には points.ts で点数にして出す */
+export type BestRecord = Outcome & { shots: Shot[] };
 /** きょうの銀河・銀河番号の記録。rate は点数にかける難しさ（点数ができる前の記録には、ない） */
 export type FreeRecord = BestRecord & { par: number; rate?: number };
 
@@ -65,17 +66,19 @@ export function emptySave(): SaveData {
 
 export const saveKey = (userId: string): string => `odekake_galaxy_golf_v1:${userId}`;
 
-type Packed = { s: number; k: string; p?: number; r?: number };
+type Packed = { s: number; k: string; f: number; p?: number; r?: number };
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function unpack(raw: unknown): FreeRecord | null {
   if (!isObject(raw) || typeof raw.s !== "number" || !Number.isInteger(raw.s) || raw.s < 1 || raw.s > 999 || typeof raw.k !== "string") return null;
   const shots = raw.k === "" ? [] : decodeShots(raw.k);
   if (!shots) return null;
-  return { score: raw.s, shots, par: typeof raw.p === "number" && raw.p >= 2 && raw.p <= 9 ? raw.p : 3, ...(typeof raw.r === "number" && raw.r >= 1 && raw.r <= 9 ? { rate: raw.r } : {}) };
+  // 飛行の点ができる前の記録には f がない。もう取った花丸がへらないように、目標ぶんの時間をつけておく
+  const air = raw.f === undefined ? TARGET_AIR : typeof raw.f === "number" && Number.isInteger(raw.f) && raw.f >= 0 && raw.f <= 300 ? raw.f : 0;
+  return { score: raw.s, air, shots, par: typeof raw.p === "number" && raw.p >= 2 && raw.p <= 9 ? raw.p : 3, ...(typeof raw.r === "number" && raw.r >= 1 && raw.r <= 9 ? { rate: raw.r } : {}) };
 }
 
-const pack = (r: BestRecord & { par?: number; rate?: number }): Packed => ({ s: r.score, k: r.shots.length <= 12 ? encodeShots(r.shots) : "", ...(r.par ? { p: r.par } : {}), ...(r.rate ? { r: r.rate } : {}) });
+const pack = (r: BestRecord & { par?: number; rate?: number }): Packed => ({ s: r.score, k: r.shots.length <= 12 ? encodeShots(r.shots) : "", f: r.air, ...(r.par ? { p: r.par } : {}), ...(r.rate ? { r: r.rate } : {}) });
 
 export function parseSave(text: string | null): SaveData {
   const save = emptySave();
@@ -88,8 +91,12 @@ export function parseSave(text: string | null): SaveData {
   }
   if (!isObject(raw) || raw.v !== 1) return save;
   if (isObject(raw.best)) for (const [id, r] of Object.entries(raw.best)) {
-    const rec = findStage(id) ? unpack(r) : null;
-    if (rec) save.best[id] = { score: rec.score, shots: rec.shots };
+    const stage = findStage(id);
+    const rec = stage ? unpack(r) : null;
+    if (!stage || !rec) continue;
+    // 飛行の点ができる前の記録は、打ち方から時間を計算しなおす
+    const flown = isObject(r) && r.f === undefined ? playShots(stage.course, rec.shots).air : 0;
+    save.best[id] = { score: rec.score, air: Math.max(rec.air, flown), shots: rec.shots };
   }
   for (const [name, key] of [["daily", /^20\d\d-\d\d-\d\d$/], ["hardDaily", /^20\d\d-\d\d-\d\d$/], ["numbers", /^[1-9]\d{0,5}$/], ["hardNumbers", /^[1-9]\d{0,5}$/]] as const) {
     const list = raw[name];
@@ -126,19 +133,19 @@ export function stringifySave(save: SaveData): string {
   });
 }
 
-/** 花丸の数：クリアで1つ、手数がパー以内（画面では「目標」の点以上）で2つ、一筆書きで3つ */
-export function hanamaruOf(score: number | undefined, par: number): 0 | 1 | 2 | 3 {
-  if (score === undefined) return 0;
-  return score === 1 ? 3 : score <= par ? 2 : 1;
+/** 花丸の数：クリアで1つ、「目標」の点以上で2つ、一筆書きで3つ */
+export function hanamaruOf(rec: Outcome | undefined, par: number): 0 | 1 | 2 | 3 {
+  if (!rec) return 0;
+  return rec.score === 1 ? 3 : pointsOf(rec, 1) >= targetOf(par, 1) ? 2 : 1;
 }
 
 export function hanamaruTotal(save: SaveData, level: Level): number {
-  return stagesOf(level).reduce((sum, s) => sum + hanamaruOf(save.best[s.id]?.score, s.course.par), 0);
+  return stagesOf(level).reduce((sum, s) => sum + hanamaruOf(save.best[s.id], s.course.par), 0);
 }
 
 /** その難易度の30ステージで、ベストの点をぜんぶたしたもの */
 export function pointsTotal(save: SaveData, level: Level): number {
-  return stagesOf(level).reduce((sum, s) => sum + (save.best[s.id] ? pointsOf(save.best[s.id]!.score, s.rate) : 0), 0);
+  return stagesOf(level).reduce((sum, s) => sum + (save.best[s.id] ? pointsOf(save.best[s.id]!, s.rate) : 0), 0);
 }
 
 /** 難易度ごとの、花丸のいちばん多い数 */
@@ -174,7 +181,7 @@ export function dailyStreak(save: SaveData, today: string): number {
   return n;
 }
 
-const better = <T extends BestRecord>(old: T | undefined, next: T): T => (!old || next.score < old.score ? next : old);
+const better = <T extends BestRecord>(old: T | undefined, next: T): T => (!old || pointsOf(next, 1) > pointsOf(old, 1) ? next : old);
 
 export function recordStage(save: SaveData, id: string, rec: BestRecord): SaveData {
   return { ...save, best: { ...save.best, [id]: better(save.best[id], rec) } };

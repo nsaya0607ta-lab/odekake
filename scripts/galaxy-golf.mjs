@@ -124,6 +124,7 @@ if (cmd === "search") {
 }
 
 const T = await load("stages.ts");
+const R = await load("progress.ts");
 const only = args.find((a) => a === "normal" || a === "hard");
 const LEVELS = only ? [only] : ["normal", "hard"];
 /** verify hume・human 12 mikan のように、id のはじめを書くと、その章だけ */
@@ -175,7 +176,6 @@ function verifyStage(i) {
 /** 挑戦状の文字と、端末に保存する記録：書いて読むと元にもどる・こわれたものは捨てる */
 async function verifyCodes() {
   const K = await load("code.ts");
-  const R = await load("progress.ts");
   const bad = [];
   const rng = M.createRng(7);
   const shot = () => ({ a: Math.floor(rng() * C.ANGLE_STEPS), p: Math.floor(rng() * (C.POWER_STEPS + 1)) });
@@ -190,10 +190,12 @@ async function verifyCodes() {
     if (K.decodeChallenge(text) !== null) bad.push(`こわれた挑戦状を読んでしまう：${text}`);
   }
   let save = R.emptySave();
-  all.forEach((s, i) => (save = R.recordStage(save, s.id, { score: 1 + (i % 5), shots: [s.ace] })));
-  save = R.recordStage(save, all[1].id, { score: 9, shots: [all[1].ace] });
+  all.forEach((s, i) => (save = R.recordStage(save, s.id, { score: 1 + (i % 5), air: (7 * i) % 200, shots: [s.ace] })));
+  save = R.recordStage(save, all[1].id, { score: 9, air: 200, shots: [all[1].ace] });
   if (save.best[all[1].id].score !== 2) bad.push("わるい記録で、ベストが上書きされる");
-  for (const level of ["normal", "hard"]) save = R.recordNumber(R.recordDaily(save, "2026-12-24", { score: 2, shots: [shot(), shot()], par: 3, rate: 2.4 }, level), 42, { score: 3, shots: [shot()], par: 2, rate: 1.7 }, level);
+  save = R.recordStage(save, all[1].id, { score: 3, air: 70, shots: [all[1].ace] });
+  if (save.best[all[1].id].air !== 70) bad.push("点の高い記録で、ベストが上書きされない");
+  for (const level of ["normal", "hard"]) save = R.recordNumber(R.recordDaily(save, "2026-12-24", { score: 2, air: 34, shots: [shot(), shot()], par: 3, rate: 2.4 }, level), 42, { score: 3, air: 0, shots: [shot()], par: 2, rate: 1.7 }, level);
   save = { ...save, ball: "bidama", level: "hard", seen: ["howto"], strokes: 12 };
   if (JSON.stringify(R.parseSave(R.stringifySave(save))) !== JSON.stringify(save)) bad.push("記録が元にもどらない");
   for (const text of [null, "", "{", "[]", "null", '{"v":2}', '{"v":1,"best":[],"daily":7,"seen":{},"strokes":"9"}', '{"v":1,"best":{"mikan-1":{"s":0,"k":"0000"},"nai-1":{"s":1,"k":"0000"}},"ball":"tsuki"}']) {
@@ -202,18 +204,38 @@ async function verifyCodes() {
   // 「むずかしい」ができる前の記録も、そのまま読める
   const old = R.parseSave('{"v":1,"best":{"mikan-1":{"s":1,"k":"0000"}},"daily":{"2026-12-24":{"s":2,"k":"0000","p":3}},"numbers":{"7":{"s":3,"k":"0000","p":2}},"ball":"tennis","seen":["howto"],"strokes":5}');
   if (old.best["mikan-1"]?.score !== 1 || !old.daily["2026-12-24"] || !old.numbers["7"] || old.daily["2026-12-24"].rate !== undefined || old.level !== "normal" || old.strokes !== 5) bad.push("前の形の記録が読めない");
+  // 飛行の点ができる前の記録は、打ち方から時間を計算しなおす。わからなくても、花丸はへらない
+  for (const s of all) {
+    const code = K.encodeShots([s.ace]);
+    const air = R.parseSave(JSON.stringify({ v: 1, best: { [s.id]: { s: 1, k: code } } })).best[s.id]?.air;
+    if (!air || air !== PT.airOf(P.fly(P.createWorld(s.course), P.teeLie(s.course), s.ace).time)) bad.push(`${s.id} の前の記録に、飛行の時間がつかない（${air}）`);
+  }
+  for (const s of all) for (let n = 1; n <= 9; n += 1) {
+    const back = R.parseSave(JSON.stringify({ v: 1, best: { [s.id]: { s: n, k: "" } } })).best[s.id];
+    if (R.hanamaruOf(back, s.course.par) < (n === 1 ? 3 : n <= s.course.par ? 2 : 1)) bad.push(`${s.id} の前の記録で、花丸がへる（手数${n}）`);
+  }
+  if (old.daily["2026-12-24"]?.air !== PT.TARGET_AIR || old.numbers["7"]?.air !== PT.TARGET_AIR) bad.push("前の形の記録の、飛行の時間がおかしい");
   if (R.dailyStreak({ ...R.emptySave(), daily: { "2026-12-31": {} }, hardDaily: { "2027-01-01": {} } }, "2027-01-02") !== 2) bad.push("れんぞく日数が年をまたげない");
   // 点数：手数が少ないほど高い（最低点になるまで）。内わけをたすと、ちょうどその点になる
   if (PT.KONPEITO_POINTS !== PT.STROKE_COST) bad.push("金平糖1つと1打の点がちがう（点の順番と、手数の順番がずれる）");
   for (const s of all) for (let n = 1; n < 40; n += 1) {
-    const [a, b] = [PT.pointsOf(n, s.rate), PT.pointsOf(n + 1, s.rate)];
+    const [a, b] = [PT.pointsOf({ score: n, air: 0 }, s.rate), PT.pointsOf({ score: n + 1, air: 0 }, s.rate)];
     if (!Number.isInteger(a) || a % 10 !== 0 || (b >= a && a > Math.round(PT.LEAST_POINTS * s.rate)) || b > a || b < PT.LEAST_POINTS) bad.push(`${s.id} の点数がおかしい（手数${n}：${a}点、手数${n + 1}：${b}点）`);
   }
   for (let strokes = 1; strokes < 30; strokes += 1) for (let got = 0; got <= C.STAR_COUNT; got += 1) {
     const ace = strokes === 1 && got === C.STAR_COUNT ? PT.ACE_BONUS : 0;
     const sum = Math.max(PT.LEAST_POINTS, PT.GOAL_POINTS + got * PT.KONPEITO_POINTS + ace - (strokes - 1) * PT.STROKE_COST);
-    if (sum !== PT.pointsOf(strokes + C.STAR_COUNT - got, 1)) bad.push(`点の内わけが合わない（${strokes}打・金平糖${got}）`);
+    if (sum !== PT.pointsOf({ score: strokes + C.STAR_COUNT - got, air: 0 }, 1)) bad.push(`点の内わけが合わない（${strokes}打・金平糖${got}）`);
   }
+  // 飛行：長いほど点がふえ（10秒まで）、いちばん長く飛んでも一筆書きはこえない
+  for (let air = 0; air <= 250; air += 1) {
+    const now = PT.airPoints(air);
+    if (now % 10 !== 0 || now > PT.airPoints(air + 1) || now !== Math.min(PT.AIR_MAX_POINTS, Math.floor(air / 2) * 10)) bad.push(`飛行の点がおかしい（${air / 10}秒：${now}点）`);
+    for (const s of all) if (PT.pointsOf({ score: 3, air }, s.rate) !== Math.round(PT.pointsOf({ score: 3, air: 0 }, s.rate) + now * s.rate)) bad.push(`${s.id} の飛行の点が、内わけと合わない（${air / 10}秒）`);
+  }
+  if (PT.airPoints(PT.AIR_FULL_SECONDS * 10) !== PT.AIR_MAX_POINTS || PT.airPoints(PT.AIR_FULL_SECONDS * 10 - 1) === PT.AIR_MAX_POINTS) bad.push("飛行の点が、決めた秒数でいっぱいにならない");
+  for (const s of all) if (PT.pointsOf({ score: 4, air: 20 }, 1) >= PT.targetOf(Math.min(3, s.course.par), 1)) bad.push(`${s.id} の目標が、まっすぐ2秒で届いてしまう`);
+  if (PT.pointsOf({ score: 2, air: 999 }, 1) >= PT.pointsOf({ score: 1, air: 0 }, 1)) bad.push("長く飛んだだけで、一筆書きの点をこえる");
   const top = (level) => T.stagesOf(level).map((s) => s.rate);
   if (Math.min(...top("hard")) <= Math.max(...top("normal"))) bad.push("むずかしいの難しさが、ふつうより小さいステージがある");
   for (const b of R.BALLS) if (b.need > R.MAX_HANAMARU) bad.push(`ボール「${b.name}」がとどかない`);
@@ -272,12 +294,12 @@ function playHuman(stage, who, rng, cache) {
     const key = `${lie.body}:${lie.nx.toFixed(1)}:${lie.ny.toFixed(1)}:${got}:${w.movers.length ? lie.t.toFixed(1) : 0}`;
     if (!cache.has(key)) cache.set(key, S.runNow(S.advise(w, lie, got, lie.t === 0 ? [stage.ace] : [])));
     const adv = cache.get(key);
-    if (!adv) return { score: 20, strokes: 20 };
+    if (!adv) return { score: 20, air: 0, strokes: 20 };
     const k = Math.max(who.floor, who.learn ** same);
     const shot = { a: S.wrapAngle(Math.round(adv.shots[0].a + gauss(rng) * who.a * k)), p: Math.max(0, Math.min(200, Math.round(adv.shots[0].p + gauss(rng) * who.p * k))) };
     if (!P.canShoot(lie, shot)) continue;
     const f = P.fly(w, lie, shot, got);
-    if (f.end === "goal") return { score: strokes + S.missing(got | f.stars), strokes };
+    if (f.end === "goal") return { score: strokes + S.missing(got | f.stars), air: PT.airOf(f.time), strokes };
     if (f.end === "rest") {
       got |= f.stars;
       if (f.lie.body === lie.body && f.lie.nx * lie.nx + f.lie.ny * lie.ny > 0.97) same += 1;
@@ -285,7 +307,7 @@ function playHuman(stage, who, rng, cache) {
       lie = f.lie;
     } else same += 1;
   }
-  return { score: 20, strokes: 20 };
+  return { score: 20, air: 0, strokes: 20 };
 }
 
 if (cmd === "human") {
@@ -298,11 +320,11 @@ if (cmd === "human") {
       const rng = M.createRng(EVERY.indexOf(stage) * 1000 + 7);
       const runs = Array.from({ length: n }, () => playHuman(stage, who, rng, cache));
       const rate = (ok) => Math.round((runs.filter(ok).length / n) * 100);
-      return { label, avg: runs.reduce((s, r) => s + r.score, 0) / n, pts: runs.reduce((s, r) => s + PT.pointsOf(r.score, stage.rate), 0) / n, one: rate((r) => r.score === 1), par: rate((r) => r.score <= stage.course.par) };
+      return { label, avg: runs.reduce((s, r) => s + r.score, 0) / n, pts: runs.reduce((s, r) => s + PT.pointsOf(r, stage.rate), 0) / n, air: runs.reduce((s, r) => s + r.air, 0) / n / 10, one: rate((r) => r.score === 1), par: rate((r) => R.hanamaruOf(r, stage.course.par) >= 2) };
     });
   });
   console.log(`手数（打った数＋とりのこし）と点数の平均・${n}人ずつ　＊は一筆書きを出した人のわりあい`);
-  rows.forEach((cols, i) => console.log(`${label(i).padEnd(20, "　")} P${STAGES[i].course.par} 筆${STAGES[i].aceSure.toFixed(2)} ×${STAGES[i].rate.toFixed(1)} | ${cols.map((c) => `${c.label} ${c.avg.toFixed(2)} ${Math.round(c.pts)}点 ＊${c.one}% パー以内${c.par}%`).join(" | ")}`));
+  rows.forEach((cols, i) => console.log(`${label(i).padEnd(20, "　")} P${STAGES[i].course.par} 筆${STAGES[i].aceSure.toFixed(2)} ×${STAGES[i].rate.toFixed(1)} | ${cols.map((c) => `${c.label} ${c.avg.toFixed(2)} ${Math.round(c.pts)}点 飛行${c.air.toFixed(1)}秒 ＊${c.one}% 目標${c.par}%`).join(" | ")}`));
   for (const level of LEVELS) {
     const mine = rows.filter((_, i) => T.levelOf(STAGES[i].id) === level);
     if (!mine.length) continue;
