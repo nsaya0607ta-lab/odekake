@@ -391,7 +391,7 @@ export default async function GamesPage() {
 
             <span className="relative z-10 flex items-center gap-2">
               <span className="rounded-full bg-[#4a3f96] px-2.5 py-1 text-[10px] font-black text-white shadow-sm">GAME 07</span>
-              <span className="rounded-full border border-white/90 bg-white/70 px-2.5 py-1 text-[10px] font-bold text-[#54479f]">NEW・「むずかしい」登場</span>
+              <span className="rounded-full border border-white/90 bg-white/70 px-2.5 py-1 text-[10px] font-bold text-[#54479f]">NEW・難しいほど高得点</span>
             </span>
 
             <span className="relative z-10 mt-3 flex items-center gap-3">

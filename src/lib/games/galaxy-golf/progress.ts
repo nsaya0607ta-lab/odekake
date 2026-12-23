@@ -4,11 +4,15 @@
  * ベストは「打ち方」ごと覚える。読むときに物理で計算しなおせるので、こわれた記録はそのまま捨てられる。
  */
 import { CHAPTERS, STAGES_PER_CHAPTER, type ChapterId } from "./chapters";
+import { pointsOf } from "./points";
 import { decodeShots, encodeShots } from "./code";
 import { findStage, stagesOf } from "./stages";
 import type { Level, Shot } from "./types";
 
+/** score は手数（打った数＋ヒント＋取りのこし。少ないほどいい）。画面には points.ts で点数にして出す */
 export type BestRecord = { score: number; shots: Shot[] };
+/** きょうの銀河・銀河番号の記録。rate は点数にかける難しさ（点数ができる前の記録には、ない） */
+export type FreeRecord = BestRecord & { par: number; rate?: number };
 
 export type BallId = "tennis" | "bidama" | "kendama" | "fusen" | "yoyo" | "hotaru" | "hanabi" | "tsuki" | "ame" | "suisho" | "mirror" | "ginga";
 
@@ -40,12 +44,12 @@ export type SaveData = {
   v: 1;
   best: Record<string, BestRecord>;
   /** きょうの銀河（日付 → 記録。新しい40日ぶん） */
-  daily: Record<string, BestRecord & { par: number }>;
+  daily: Record<string, FreeRecord>;
   /** 銀河番号（番号 → 記録。新しい30個） */
-  numbers: Record<string, BestRecord & { par: number }>;
+  numbers: Record<string, FreeRecord>;
   /** 「むずかしい」の、きょうの銀河と銀河番号 */
-  hardDaily: Record<string, BestRecord & { par: number }>;
-  hardNumbers: Record<string, BestRecord & { par: number }>;
+  hardDaily: Record<string, FreeRecord>;
+  hardNumbers: Record<string, FreeRecord>;
   /** ロビーでえらんでいる難易度 */
   level: Level;
   ball: BallId;
@@ -61,17 +65,17 @@ export function emptySave(): SaveData {
 
 export const saveKey = (userId: string): string => `odekake_galaxy_golf_v1:${userId}`;
 
-type Packed = { s: number; k: string; p?: number };
+type Packed = { s: number; k: string; p?: number; r?: number };
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-function unpack(raw: unknown): (BestRecord & { par: number }) | null {
+function unpack(raw: unknown): FreeRecord | null {
   if (!isObject(raw) || typeof raw.s !== "number" || !Number.isInteger(raw.s) || raw.s < 1 || raw.s > 999 || typeof raw.k !== "string") return null;
   const shots = raw.k === "" ? [] : decodeShots(raw.k);
   if (!shots) return null;
-  return { score: raw.s, shots, par: typeof raw.p === "number" && raw.p >= 2 && raw.p <= 9 ? raw.p : 3 };
+  return { score: raw.s, shots, par: typeof raw.p === "number" && raw.p >= 2 && raw.p <= 9 ? raw.p : 3, ...(typeof raw.r === "number" && raw.r >= 1 && raw.r <= 9 ? { rate: raw.r } : {}) };
 }
 
-const pack = (r: BestRecord & { par?: number }): Packed => ({ s: r.score, k: r.shots.length <= 12 ? encodeShots(r.shots) : "", ...(r.par ? { p: r.par } : {}) });
+const pack = (r: BestRecord & { par?: number; rate?: number }): Packed => ({ s: r.score, k: r.shots.length <= 12 ? encodeShots(r.shots) : "", ...(r.par ? { p: r.par } : {}), ...(r.rate ? { r: r.rate } : {}) });
 
 export function parseSave(text: string | null): SaveData {
   const save = emptySave();
@@ -122,7 +126,7 @@ export function stringifySave(save: SaveData): string {
   });
 }
 
-/** 花丸の数：クリアで1つ、パー以内で2つ、スコア1（一筆書き）で3つ */
+/** 花丸の数：クリアで1つ、手数がパー以内（画面では「目標」の点以上）で2つ、一筆書きで3つ */
 export function hanamaruOf(score: number | undefined, par: number): 0 | 1 | 2 | 3 {
   if (score === undefined) return 0;
   return score === 1 ? 3 : score <= par ? 2 : 1;
@@ -130,6 +134,11 @@ export function hanamaruOf(score: number | undefined, par: number): 0 | 1 | 2 | 
 
 export function hanamaruTotal(save: SaveData, level: Level): number {
   return stagesOf(level).reduce((sum, s) => sum + hanamaruOf(save.best[s.id]?.score, s.course.par), 0);
+}
+
+/** その難易度の30ステージで、ベストの点をぜんぶたしたもの */
+export function pointsTotal(save: SaveData, level: Level): number {
+  return stagesOf(level).reduce((sum, s) => sum + (save.best[s.id] ? pointsOf(save.best[s.id]!.score, s.rate) : 0), 0);
 }
 
 /** 難易度ごとの、花丸のいちばん多い数 */
@@ -170,11 +179,11 @@ const better = <T extends BestRecord>(old: T | undefined, next: T): T => (!old |
 export function recordStage(save: SaveData, id: string, rec: BestRecord): SaveData {
   return { ...save, best: { ...save.best, [id]: better(save.best[id], rec) } };
 }
-export function recordDaily(save: SaveData, date: string, rec: BestRecord & { par: number }, level: Level): SaveData {
+export function recordDaily(save: SaveData, date: string, rec: FreeRecord, level: Level): SaveData {
   const name = level === "hard" ? "hardDaily" : "daily";
-  return { ...save, [name]: { ...save[name], [date]: better(save[name][date], rec) } };
+  return { ...save, [name]: { ...save[name], [date]: { ...better(save[name][date], rec), rate: rec.rate } } };
 }
-export function recordNumber(save: SaveData, no: number, rec: BestRecord & { par: number }, level: Level): SaveData {
+export function recordNumber(save: SaveData, no: number, rec: FreeRecord, level: Level): SaveData {
   const name = level === "hard" ? "hardNumbers" : "numbers";
-  return { ...save, [name]: { ...save[name], [no]: better(save[name][no], rec) } };
+  return { ...save, [name]: { ...save[name], [no]: { ...better(save[name][no], rec), rate: rec.rate } } };
 }
