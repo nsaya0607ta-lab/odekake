@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { CHAPTERS, type Chapter, type ChapterId } from "@/lib/games/galaxy-golf/chapters";
-import { decodeChallenge, MAX_GALAXY_NO, type CourseRef } from "@/lib/games/galaxy-golf/code";
+import { decodeChallenge, isOldChallenge, MAX_GALAXY_NO, type CourseRef } from "@/lib/games/galaxy-golf/code";
 import { createRng } from "@/lib/games/galaxy-golf/dmath";
 import { dailyRecipe, dailySeed, makeCourse, numberRecipe, weekdayOf } from "@/lib/games/galaxy-golf/generator";
 import { formatPoints, formatRate, pointsOf, rateOf } from "@/lib/games/galaxy-golf/points";
@@ -12,12 +12,14 @@ import {
   clearedIn,
   dailyStreak,
   emptySave,
+  flowersOf,
   hanamaruOf,
   hanamaruTotal,
   hasBall,
   isChapterOpen,
   MAX_HANAMARU,
   nextStageId,
+  oldSaveKey,
   OPEN_NEXT_AT,
   parseSave,
   pointsTotal,
@@ -44,6 +46,8 @@ const FACE: Record<ChapterId, BadgeKind> = { mikan: "mikan", daifuku: "daifuku",
 const DAYS = ["日", "月", "火", "水", "木", "金", "土"];
 /** 曜日の顔ぶれ（FREE_RECIPES の順）に似合う空 */
 const DAY_SKY: ChapterId[] = ["chikuwa", "mikan", "temari", "daifuku", "ume", "chikuwa", "tsukimi"];
+
+const OLD_LETTER = "この挑戦状は、銀河がひろくなる前のものです。星のならびが変わったので、もう遊べません。新しい挑戦状を送ってもらってください。";
 
 type FreeRef = Exclude<CourseRef, { kind: "stage" }>;
 type Space = { course: Course; ace: Shot; rate: number };
@@ -135,14 +139,14 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
 
   useEffect(() => {
     try {
-      setSave(parseSave(window.localStorage.getItem(saveKey(userId))));
+      setSave(parseSave(window.localStorage.getItem(saveKey(userId)), window.localStorage.getItem(oldSaveKey(userId))));
     } catch {
       // 保存が使えない設定でも、遊べるようにしておく
     }
     setReady(true);
     setFaces(drawBadges(Object.values(FACE)));
     if (challengeCode) {
-      if (!decodeChallenge(challengeCode)) setMessage("この挑戦状は読めませんでした。リンクがとちゅうで切れていないか、たしかめてください。");
+      if (!decodeChallenge(challengeCode)) setMessage(isOldChallenge(challengeCode) ? OLD_LETTER : "この挑戦状は読めませんでした。リンクがとちゅうで切れていないか、たしかめてください。");
       window.history.replaceState(null, "", window.location.pathname);
     }
     return () => makingAbort.current?.abort();
@@ -401,7 +405,7 @@ function Lobby({
   const nextData = useMemo(() => stageData(next), [next]);
   const started = stagesOf(level).some((s) => save.best[s.id]);
   const todayBest = save[hard ? "hardDaily" : "daily"][today];
-  const todayRate = todayBest?.rate ?? todaySpace?.rate;
+  const moved = Object.keys(save.kept).length > 0 && Object.keys(save.best).length === 0;
   const visited = Object.entries(save[hard ? "hardNumbers" : "numbers"]).slice(0, 12);
   const streak = dailyStreak(save, today);
   const dayChapter = chapterOf(DAY_SKY[weekdayOf(today)]!);
@@ -441,6 +445,12 @@ function Lobby({
       </div>
 
       {message ? <p className={styles.message} role="alert">{message}</p> : null}
+      {ready && moved ? (
+        <p className={styles.notice}>
+          <b>銀河が、ひろくなりました</b>
+          星がふえて、60の銀河がぜんぶ新しくなっています。いままでの花丸とボールは、そのまま。点は、新しい銀河で取りなおしです。
+        </p>
+      ) : null}
       {challenge ? <ChallengeCard challenge={challenge} today={today} onOpen={onOpen} onDismiss={onDismissChallenge} /> : null}
 
       <button type="button" className={styles.hero} disabled={!ready} onClick={() => onOpen({ kind: "stage", id: next.id }, null)}>
@@ -467,7 +477,7 @@ function Lobby({
             {todayBest ? (
               <>
                 <HanamaruRow count={hanamaruOf(todayBest, todayBest.par)} />
-                {todayRate ? `${formatPoints(pointsOf(todayBest, todayRate))}点` : "クリア"}
+                {`${formatPoints(pointsOf(todayBest, todayBest.rate))}点`}
               </>
             ) : (
               "まだ遊んでいません"
@@ -513,7 +523,7 @@ function Lobby({
                       <li key={s.id}>
                         <button type="button" disabled={!ready} onClick={() => onOpen({ kind: "stage", id: s.id }, null)} data-next={s.id === next.id ? "yes" : ""} aria-label={`${chapter.name} ${i + 1}、${s.name}、難しさ${s.rate}倍${best ? `。ベスト${pointsOf(best, s.rate)}点` : "。まだクリアしていません"}`}>
                           <b>{i + 1}</b>
-                          <HanamaruRow count={hanamaruOf(best, s.course.par)} label={false} />
+                          <HanamaruRow count={flowersOf(save, s)} label={false} />
                           <small data-best={best ? "yes" : ""}>{best ? formatPoints(pointsOf(best, s.rate)) : `点${formatRate(s.rate)}`}</small>
                         </button>
                       </li>
@@ -549,7 +559,7 @@ function Lobby({
             {visited.map(([n, r]) => (
               <li key={n}>
                 <button type="button" onClick={() => onOpen(numberRef(Number(n), level), null)}>
-                  {n}番<small>{r.rate ? `${formatPoints(pointsOf(r, r.rate))}点` : "クリア"}</small>
+                  {n}番<small>{`${formatPoints(pointsOf(r, r.rate))}点`}</small>
                 </button>
               </li>
             ))}
@@ -616,12 +626,12 @@ function ChallengeCard({ challenge, today, onOpen, onDismiss }: { challenge: Cha
 
 function LetterSheet({ onClose, onRead }: { onClose: () => void; onRead: (c: Challenge) => void }) {
   const [text, setText] = useState("");
-  const [bad, setBad] = useState(false);
+  const [bad, setBad] = useState("");
   const read = () => {
-    const code = /[?&]c=([\w.-]+)/.exec(text)?.[1] ?? /((?:s|[dn]h?)\.[\w-]+\.[0-9a-z]+)/.exec(text)?.[1] ?? "";
+    const code = /[?&]c=([\w.-]+)/.exec(text)?.[1] ?? /((?:s|[dn]h?)\d?\.[\w-]+\.[0-9a-z]+)/.exec(text)?.[1] ?? "";
     const c = decodeChallenge(code);
     if (c) onRead(c);
-    else setBad(true);
+    else setBad(isOldChallenge(code) ? OLD_LETTER : "読めませんでした。リンクが、とちゅうで切れていないか見てみてください。");
   };
   return (
     <Sheet title="挑戦状を読む" onClose={onClose}>
@@ -632,12 +642,12 @@ function LetterSheet({ onClose, onRead }: { onClose: () => void; onRead: (c: Cha
         value={text}
         onChange={(e) => {
           setText(e.target.value);
-          setBad(false);
+          setBad("");
         }}
         aria-label="とどいた挑戦状"
-        aria-invalid={bad}
+        aria-invalid={bad !== ""}
       />
-      {bad ? <p className={styles.sheetNote} role="alert">読めませんでした。リンクが、とちゅうで切れていないか見てみてください。</p> : null}
+      {bad ? <p className={styles.sheetNote} role="alert">{bad}</p> : null}
       <button type="button" className={styles.mainButton} disabled={!text.trim()} onClick={read}>
         ひらく
       </button>

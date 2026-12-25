@@ -3,8 +3,10 @@
  * =============================================================
  * 物理がどの端末でも同じなので、打ち方（角度と強さ）だけ送れば、相手の画面で同じ軌道がそっくり再現できる。
  * スコアは文字には入れない（受けとった側で計算しなおすので、うその記録は作れない）。
- *   s.mikan-3.<打ち方> … ステージ　/　d.20261224.<打ち方> … きょうの銀河　/　n.1234.<打ち方> … 銀河番号
- *   「むずかしい」は s.hmikan-3 / dh.20261224 / nh.1234
+ *   s2.mikan-3.<打ち方> … ステージ　/　d2.20261224.<打ち方> … きょうの銀河　/　n2.1234.<打ち方> … 銀河番号
+ *   「むずかしい」は s2.hmikan-3 / dh2.20261224 / nh2.1234
+ *   2 は銀河の版。2 のないものは、銀河がひろくなる前の挑戦状（形が変わったので、もう同じようには飛ばない）
+ * 銀河の形・物理・作りかたを変えたら、版（GALAXY_VERSION）を1つ上げること。
  * 打ち方は、1打 = 角度×201＋強さ を 36進数4けた。
  */
 import { ANGLE_STEPS, POWER_STEPS } from "./config";
@@ -13,6 +15,8 @@ import type { Shot } from "./types";
 /** hard は「むずかしい」のとき（ステージは id でわかる） */
 export type CourseRef = { kind: "stage"; id: string } | { kind: "daily"; date: string; hard?: true } | { kind: "number"; no: number; hard?: true };
 
+/** 銀河の版。ちがう版の挑戦状は読まない */
+export const GALAXY_VERSION = 2;
 export const MAX_CODE_SHOTS = 12;
 export const MAX_GALAXY_NO = 999999;
 
@@ -34,14 +38,19 @@ export function decodeShots(text: string): Shot[] | null {
 
 export function encodeChallenge(ref: CourseRef, shots: readonly Shot[]): string {
   const h = ref.kind !== "stage" && ref.hard ? "h" : "";
-  const head = ref.kind === "stage" ? `s.${ref.id}` : ref.kind === "daily" ? `d${h}.${ref.date.replaceAll("-", "")}` : `n${h}.${ref.no}`;
+  const head = ref.kind === "stage" ? `s${GALAXY_VERSION}.${ref.id}` : ref.kind === "daily" ? `d${h}${GALAXY_VERSION}.${ref.date.replaceAll("-", "")}` : `n${h}${GALAXY_VERSION}.${ref.no}`;
   return `${head}.${encodeShots(shots)}`;
 }
+
+/** 前の版の銀河でつくられた挑戦状か（読めないけれど、こわれているわけではない） */
+export const isOldChallenge = (text: string): boolean => /^(?:s|[dn]h?)\.[\w-]+\.(?:[0-9a-z]{4}){1,12}$/.test(text);
 
 export function decodeChallenge(text: string): { ref: CourseRef; shots: Shot[] } | null {
   const parts = text.split(".");
   if (parts.length !== 3) return null;
-  const [kind, id = "", body = ""] = parts;
+  const [head = "", id = "", body = ""] = parts;
+  if (!head.endsWith(String(GALAXY_VERSION))) return null;
+  const kind = head.slice(0, -String(GALAXY_VERSION).length);
   const shots = decodeShots(body);
   if (!shots) return null;
   if (kind === "s" && /^[a-z]{2,12}-[1-9]$/.test(id)) return { ref: { kind: "stage", id }, shots };
