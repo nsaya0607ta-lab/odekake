@@ -3,13 +3,14 @@
  * =============================================================
  * 画面に出す点は、ゴール 700 ＋ 金平糖1つ 100 − 2打めからの1打ごとに 100（ヒントも1打ぶん）。
  * 1打で金平糖をぜんぶ取ってゴール（一筆書き）なら、さらに ＋500。何回打っても、ゴールすれば 100 は残る。
- * それに「飛行」の点をたす：ゴールした1打が飛んでいた時間、1秒ごとに 50（10秒で 500 まで）。
+ * それに「飛行」の点をたす：ゴールした1打が飛んでいた時間、1秒ごとに 50。何秒でもふえる（ユーザー指定。上限なし）。
  * さいごに、コースの難しさ（rate。×1.3〜×4.5 くらい）をかける。
  *
  * 計算の中では「手数」（打った数＋ヒント＋取りのこした金平糖。少ないほどいい）を使う。
  * 金平糖1つと1打を同じ 100 点にしてあるので、飛行のほかの点は手数だけで決まる
  * （解析・パー・ヒントが、点数とくいちがわない）。どちらかだけ変えないこと。
- * 飛行の点は、一筆書きの 500 をこえないようにする（一筆書きが、いつもいちばん高い点になるように）。
+ * 同じ時間飛んだなら、一筆書きがいちばん高い。でも、うんと長く飛べば、一筆書きより高い点にもなる
+ * （そのときも、一筆書きで取った花丸3つは消えない。progress.ts の aced）。
  */
 import { STAR_COUNT } from "./config";
 import type { Level } from "./types";
@@ -22,15 +23,13 @@ export const KONPEITO_POINTS = 100;
 export const STROKE_COST = 100;
 export const ACE_BONUS = 500;
 export const LEAST_POINTS = 100;
-/** 飛行1秒の点と、いちばん多くもらえる秒数 */
+/** 飛行1秒の点（上限なし） */
 export const AIR_POINTS = 50;
-export const AIR_FULL_SECONDS = 10;
-export const AIR_MAX_POINTS = AIR_POINTS * AIR_FULL_SECONDS;
 
 /** 秒 → 0.1秒きざみの整数（切りすて） */
 export const airOf = (seconds: number): number => Math.floor(seconds * 10 + 1e-6);
 /** 飛行の点。0.2秒ごとに 10 点ずつふえる */
-export const airPoints = (air: number): number => Math.min(AIR_MAX_POINTS, Math.floor((air * AIR_POINTS) / 100) * 10);
+export const airPoints = (air: number): number => Math.floor((air * AIR_POINTS) / 100) * 10;
 
 /** 成績から、点数 */
 export function pointsOf({ score, air }: Outcome, rate: number): number {

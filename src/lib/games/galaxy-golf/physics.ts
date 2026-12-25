@@ -6,7 +6,7 @@
  *   （三角関数は dmath のものだけを使う）。だから、打った瞬間に結末まで計算して、画面はそれを再生するだけでよい
  * ・動く星は「銀河の時計」で動く。時計は球が飛んでいるあいだだけ進む（ねらっているあいだは止まっている）
  */
-import { ANGLE_STEPS, BALL_R, BODIES, CLOUD_DRAG, DT, FIELD, HOLE_REACH, LOST_MARGIN, MAX_FLIGHT, speedOf, STAR_REACH, TIRED_AT, WARP_R } from "./config";
+import { ANGLE_STEPS, BALL_R, BODIES, CLOUD_DRAG, DT, FIELD, GRADE_MAX_FLIGHT, GRADE_TIRED_AT, HOLE_REACH, LOST_MARGIN, MAX_FLIGHT, speedOf, STAR_REACH, WARP_R } from "./config";
 import { dcos, dsin, TAU } from "./dmath";
 import type { Course, Flight, FlightEnd, FlightEvent, FlightTrace, Lie, Shot } from "./types";
 
@@ -32,9 +32,14 @@ export type World = {
   hit: Uint8Array;
   movers: number[];
   home: number;
+  /** この秒数からブレーキがかかる（遊ぶときは、かからない） */
+  tiredAt: number;
+  /** この秒数で打ち切る */
+  limit: number;
 };
 
-export function createWorld(course: Course): World {
+/** grading は、銀河づくりと、パー・難しさの計算のとき（config.ts の GRADE_…）。遊ぶときの1打は、何秒でも飛ぶ */
+export function createWorld(course: Course, grading = false): World {
   const n = course.bodies.length;
   const w: World = {
     course,
@@ -50,6 +55,8 @@ export function createWorld(course: Course): World {
     hit: new Uint8Array(n),
     movers: [],
     home: -1,
+    tiredAt: grading ? GRADE_TIRED_AT : Infinity,
+    limit: grading ? GRADE_MAX_FLIGHT : MAX_FLIGHT,
   };
   course.bodies.forEach((b, i) => {
     const spec = BODIES[b.k];
@@ -106,11 +113,17 @@ const REST_SLIDE = 9;
 /** ころがっているときのブレーキ（1秒あたりの速さの減り） */
 const ROLL_BRAKE = 260;
 
+function grow(from: Float32Array, size: number): Float32Array<ArrayBuffer> {
+  const to = new Float32Array(size);
+  to.set(from);
+  return to;
+}
+
 /** 1打を最後まで計算する。taken は、もう取った金平糖（ビット） */
 export function fly(w: World, lie: Lie, shot: Shot, taken?: number): Flight;
 export function fly(w: World, lie: Lie, shot: Shot, taken: number, record: true, limit?: number): FlightTrace;
-export function fly(w: World, lie: Lie, shot: Shot, taken = 0, record = false, limit = MAX_FLIGHT): Flight | FlightTrace {
-  const { x: bx, y: by, vx: bvx, vy: bvy, r: br, gm, hit, n, movers, home } = w;
+export function fly(w: World, lie: Lie, shot: Shot, taken = 0, record = false, limit = w.limit): Flight | FlightTrace {
+  const { x: bx, y: by, vx: bvx, vy: bvy, r: br, gm, hit, n, movers, home, tiredAt } = w;
   const { clouds, warps, stars } = w.course;
   const nStars = stars.length;
   const moving = movers.length > 0;
@@ -125,9 +138,10 @@ export function fly(w: World, lie: Lie, shot: Shot, taken = 0, record = false, l
   let vx = dcos(a0) * sp + bvx[from]!;
   let vy = dsin(a0) * sp + bvy[from]!;
 
-  const cap = Math.ceil(limit / DT) + 2;
-  const xs = record ? new Float32Array(cap) : null;
-  const ys = record ? new Float32Array(cap) : null;
+  // 記録の入れもの。長く飛んだら、とちゅうで倍に広げる
+  let cap = Math.ceil(Math.min(limit, 20) / DT) + 2;
+  let xs = record ? new Float32Array(cap) : null;
+  let ys = record ? new Float32Array(cap) : null;
   const events: FlightEvent[] | null = record ? [] : null;
   let rec = 0;
   if (xs && ys) {
@@ -207,8 +221,8 @@ export function fly(w: World, lie: Lie, shot: Shot, taken = 0, record = false, l
     }
     inCloud = cloud;
 
-    // 飛びつかれ（ずっとまわりつづけるのを防ぐ）
-    if (t > TIRED_AT) {
+    // 飛びつかれ（難しさの計算のときだけ）
+    if (t > tiredAt) {
       const k = 1 - 0.55 * DT;
       vx *= k;
       vy *= k;
@@ -327,7 +341,12 @@ export function fly(w: World, lie: Lie, shot: Shot, taken = 0, record = false, l
       }
     }
 
-    if (xs && ys && rec < cap) {
+    if (xs && ys) {
+      if (rec === cap) {
+        cap *= 2;
+        xs = grow(xs, cap);
+        ys = grow(ys, cap);
+      }
       xs[rec] = x;
       ys[rec] = y;
       rec += 1;

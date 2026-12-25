@@ -605,7 +605,7 @@ function ChallengeCard({ challenge, today, onOpen, onDismiss }: { challenge: Cha
   const title = ref.kind === "stage" ? stage?.name : ref.kind === "daily" ? (ref.date === today ? "きょうの銀河" : `${Number(ref.date.slice(5, 7))}月${Number(ref.date.slice(8, 10))}日の銀河`) : `銀河 ${ref.no}番`;
   const hard = refLevel(ref) === "hard";
   if (!title) return <p className={styles.message}>この挑戦状の銀河は、見つかりませんでした。</p>;
-  const points = stage ? pointsOf(playShots(stage.course, shots), stage.rate) : null;
+  const played = stage ? playShots(stage.course, shots) : null;
   return (
     <section className={styles.letter} aria-label="とどいた挑戦状">
       <button type="button" className={styles.closeButton} onClick={onDismiss} aria-label="挑戦状をしまう">
@@ -616,7 +616,7 @@ function ChallengeCard({ challenge, today, onOpen, onDismiss }: { challenge: Cha
         {title}
         {hard ? <em className={styles.hardTag}>むずかしい</em> : null}
       </b>
-      <p>{points !== null ? `あいては ${formatPoints(points)}点。これより高い点なら勝ち！` : `あいては ${shots.length}打で到着。クリアすると、勝ち負けが出ます。`}</p>
+      <p>{stage && played ? (played.ok ? `あいては ${formatPoints(pointsOf(played, stage.rate))}点。これより高い点なら勝ち！` : "あいての打ち方では、いぬの星に着きませんでした。クリアすれば勝ち！") : `あいては ${shots.length}打で到着。クリアすると、勝ち負けが出ます。`}</p>
       <button type="button" className={styles.mainButton} onClick={() => onOpen(ref, shots)}>
         うけて立つ
       </button>

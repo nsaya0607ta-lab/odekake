@@ -7,12 +7,13 @@
  */
 import { CHAPTERS, STAGES_PER_CHAPTER, type ChapterId } from "./chapters";
 import { decodeShots, encodeShots } from "./code";
+import { MAX_FLIGHT } from "./config";
 import { pointsOf, targetOf, type Outcome } from "./points";
 import { findStage, stagesOf, type Stage } from "./stages";
 import type { Level, Shot } from "./types";
 
 /** score は手数（打った数＋ヒント＋取りのこし。少ないほどいい）、air は飛行の時間。画面には points.ts で点数にして出す */
-export type BestRecord = Outcome & { shots: Shot[] };
+export type BestRecord = Outcome & { shots: Shot[]; /** 一筆書きもしたことがある（長く飛んだ記録が、一筆書きの記録より高い点になったとき） */ aced?: true };
 /** きょうの銀河・銀河番号の記録。rate は点数にかける難しさ */
 export type FreeRecord = BestRecord & { par: number; rate: number };
 export type Flowers = 0 | 1 | 2 | 3;
@@ -74,7 +75,7 @@ export const saveKey = (userId: string): string => `odekake_galaxy_golf_v2:${use
 /** 銀河がひろくなる前の記録。読むだけで、書きかえも消しもしない */
 export const oldSaveKey = (userId: string): string => `odekake_galaxy_golf_v1:${userId}`;
 
-type Packed = { s: number; k: string; f: number; p?: number; r?: number };
+type Packed = { s: number; k: string; f: number; p?: number; r?: number; a?: 1 };
 const DAY = /^20\d\d-\d\d-\d\d$/;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -82,11 +83,11 @@ function unpack(raw: unknown): FreeRecord | null {
   if (!isObject(raw) || typeof raw.s !== "number" || !Number.isInteger(raw.s) || raw.s < 1 || raw.s > 999 || typeof raw.k !== "string") return null;
   const shots = raw.k === "" ? [] : decodeShots(raw.k);
   if (!shots) return null;
-  const air = typeof raw.f === "number" && Number.isInteger(raw.f) && raw.f >= 0 && raw.f <= 300 ? raw.f : 0;
-  return { score: raw.s, air, shots, par: typeof raw.p === "number" && raw.p >= 2 && raw.p <= 9 ? raw.p : 3, rate: typeof raw.r === "number" && raw.r >= 1 && raw.r <= 9 ? raw.r : 1 };
+  const air = typeof raw.f === "number" && Number.isInteger(raw.f) && raw.f >= 0 && raw.f <= MAX_FLIGHT * 10 + 1 ? raw.f : 0;
+  return { score: raw.s, air, shots, par: typeof raw.p === "number" && raw.p >= 2 && raw.p <= 9 ? raw.p : 3, rate: typeof raw.r === "number" && raw.r >= 1 && raw.r <= 9 ? raw.r : 1, ...(raw.a === 1 ? { aced: true as const } : {}) };
 }
 
-const pack = (r: BestRecord & { par?: number; rate?: number }): Packed => ({ s: r.score, k: r.shots.length <= 12 ? encodeShots(r.shots) : "", f: r.air, ...(r.par ? { p: r.par } : {}), ...(r.rate ? { r: r.rate } : {}) });
+const pack = (r: BestRecord & { par?: number; rate?: number }): Packed => ({ s: r.score, k: r.shots.length <= 12 ? encodeShots(r.shots) : "", f: r.air, ...(r.par ? { p: r.par } : {}), ...(r.rate ? { r: r.rate } : {}), ...(r.aced ? { a: 1 as const } : {}) });
 
 function readJson(text: string | null): Record<string, unknown> | null {
   if (!text) return null;
@@ -110,8 +111,8 @@ function readOld(raw: Record<string, unknown>, save: SaveData): void {
     const r = raw.best[stage.id];
     if (!isObject(r) || typeof r.s !== "number" || !Number.isInteger(r.s) || r.s < 1 || r.s > 999) continue;
     const par = Number(OLD_PARS[i]);
-    // 飛行の点ができる前の記録には f がない。そのころの花丸2つは「手数がパー以下」だった
-    save.kept[stage.id] = typeof r.f === "number" ? hanamaruOf({ score: r.s, air: r.f }, par) : r.s === 1 ? 3 : r.s <= par ? 2 : 1;
+    // 飛行の点ができる前の記録には f がない。そのころの花丸2つは「手数がパー以下」だった。飛行の点は、そのころ10秒ぶんまで
+    save.kept[stage.id] = typeof r.f === "number" ? hanamaruOf({ score: r.s, air: Math.min(100, r.f) }, par) : r.s === 1 ? 3 : r.s <= par ? 2 : 1;
   }
   save.days = [...new Set([raw.daily, raw.hardDaily].flatMap((list) => (isObject(list) ? Object.keys(list) : [])))].filter((d) => DAY.test(d)).sort().slice(-60);
 }
@@ -126,7 +127,7 @@ export function parseSave(text: string | null, old: string | null = null): SaveD
   if (!isNew) readOld(raw, save);
   if (isNew && isObject(raw.best)) for (const [id, r] of Object.entries(raw.best)) {
     const rec = findStage(id) ? unpack(r) : null;
-    if (rec) save.best[id] = { score: rec.score, air: rec.air, shots: rec.shots };
+    if (rec) save.best[id] = { score: rec.score, air: rec.air, shots: rec.shots, ...(rec.aced ? { aced: true as const } : {}) };
   }
   if (isNew && isObject(raw.kept)) for (const [id, n] of Object.entries(raw.kept)) if (findStage(id) && (n === 1 || n === 2 || n === 3)) save.kept[id] = n;
   if (isNew && Array.isArray(raw.days)) save.days = raw.days.filter((d): d is string => typeof d === "string" && DAY.test(d)).slice(-60);
@@ -167,10 +168,12 @@ export function stringifySave(save: SaveData): string {
   });
 }
 
+const isAced = (rec: (Outcome & { aced?: true }) | undefined): boolean => rec !== undefined && (rec.score === 1 || rec.aced === true);
+
 /** 花丸の数：クリアで1つ、「目標」の点以上で2つ、一筆書きで3つ */
-export function hanamaruOf(rec: Outcome | undefined, par: number): Flowers {
+export function hanamaruOf(rec: (Outcome & { aced?: true }) | undefined, par: number): Flowers {
   if (!rec) return 0;
-  return rec.score === 1 ? 3 : pointsOf(rec, 1) >= targetOf(par, 1) ? 2 : 1;
+  return isAced(rec) ? 3 : pointsOf(rec, 1) >= targetOf(par, 1) ? 2 : 1;
 }
 
 /** そのステージの花丸。前の広さで取った花丸より、へることはない */
@@ -208,7 +211,7 @@ export function isChapterOpen(save: SaveData, index: number, level: Level): bool
 /** つぎに遊ぶステージ：ひらいている中で、まだクリアしていない最初のもの。なければ、花丸が3つでない最初のもの */
 export function nextStageId(save: SaveData, level: Level): string {
   const open = stagesOf(level).filter((s) => isChapterOpen(save, CHAPTERS.findIndex((c) => c.id === s.chapter), level));
-  return (open.find((s) => !save.best[s.id]) ?? open.find((s) => save.best[s.id]!.score > 1) ?? stagesOf(level)[0]!).id;
+  return (open.find((s) => !save.best[s.id]) ?? open.find((s) => !isAced(save.best[s.id])) ?? stagesOf(level)[0]!).id;
 }
 
 /** きょうまで何日つづけて「きょうの銀河」をクリアしたか（きょうがまだなら、きのうまで）。難易度はどちらでもよい */
@@ -220,7 +223,11 @@ export function dailyStreak(save: SaveData, today: string): number {
   return n;
 }
 
-const better = <T extends BestRecord>(old: T | undefined, next: T): T => (!old || pointsOf(next, 1) > pointsOf(old, 1) ? next : old);
+/** 点の高いほうを残す。一筆書きをしたことは、点で負けても覚えておく（花丸3つを消さない） */
+function better<T extends BestRecord>(old: T | undefined, next: T): T {
+  const top = !old || pointsOf(next, 1) > pointsOf(old, 1) ? next : old;
+  return !isAced(top) && (isAced(old) || isAced(next)) ? { ...top, aced: true } : top;
+}
 
 export function recordStage(save: SaveData, id: string, rec: BestRecord): SaveData {
   return { ...save, best: { ...save.best, [id]: better(save.best[id], rec) } };

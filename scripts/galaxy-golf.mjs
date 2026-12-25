@@ -111,7 +111,7 @@ const MIN_LONG = 0.2;
 const MAX_STRAIGHT = 0.85;
 /** 星を使わずにまっすぐ入る見込み（低いほど、星を使う道をさがすことになる）と、長く飛んで着く道の見込み */
 function choicesOf(course) {
-  const w = P.createWorld(course);
+  const w = P.createWorld(course, true);
   const tee = P.teeLie(course);
   const first = S.runNow(S.scan(w, tee, 10, 5));
   const sure = (ok, tries) => Number((S.runNow(S.surest(w, tee, first, ok, tries))?.sure ?? 0).toFixed(3));
@@ -166,8 +166,10 @@ function verifyStage(i) {
   const played = S.playShots(course, [stage.ace]);
   if (!played.ok || played.score !== 1) bad.push(`一筆書きが手数1にならない（${JSON.stringify(played)}）`);
   const w = P.createWorld(course);
+  const graded = P.createWorld(course, true);
   const tee = P.teeLie(course);
-  // 記録つきと記録なしで、同じ結末になるか
+  if (JSON.stringify(P.fly(w, tee, stage.ace)) !== JSON.stringify(P.fly(graded, tee, stage.ace))) bad.push("一筆書きが、難しさの計算のときと、遊ぶときでちがう");
+  // 記録つきと記録なしで、同じ結末になるか。何秒飛んでも、いつか自然に終わるか（打ち切りにならないか）
   for (let a = 0; a < 3600; a += 97) {
     for (let p = 0; p <= 200; p += 50) {
       const shot = { a, p };
@@ -175,7 +177,10 @@ function verifyStage(i) {
       const f = P.fly(w, tee, shot);
       const t = P.fly(w, tee, shot, 0, true);
       if (f.end !== t.end || f.x !== t.x || f.y !== t.y || f.stars !== t.stars) bad.push(`記録つきの計算がちがう ${a}/${p}`);
-      if (!Number.isFinite(f.x + f.y + f.time) || f.time > C.MAX_FLIGHT + 0.1) bad.push(`数がこわれた・終わらない ${a}/${p}`);
+      if (!Number.isFinite(f.x + f.y + f.time) || f.time >= C.MAX_FLIGHT) bad.push(`数がこわれた・終わらない ${a}/${p}`);
+      if (t.n !== Math.round(f.time / C.DT) + 1 || t.xs.length !== t.n || t.ys[t.n - 1] !== Math.fround(t.y)) bad.push(`長い飛行の記録が、とちゅうで切れている ${a}/${p}`);
+      const g = P.fly(graded, tee, shot);
+      if (f.time <= C.GRADE_TIRED_AT ? JSON.stringify(f) !== JSON.stringify(g) : g.time > C.GRADE_MAX_FLIGHT + 0.1) bad.push(`難しさの計算のときの飛びかたがおかしい ${a}/${p}`);
     }
   }
   // 着地できる全部の場所から、ゴールへ行けるか（行き止まりがないか）。月が動く銀河は、着いたときの時計で確かめる
@@ -220,10 +225,14 @@ async function verifyCodes() {
   if (K.isOldChallenge("s2.mikan-1.0000") || K.isOldChallenge("s.mikan-1.abc")) bad.push("前の挑戦状ではないものを、前のものだと思ってしまう");
   let save = R.emptySave();
   all.forEach((s, i) => (save = R.recordStage(save, s.id, { score: 1 + (i % 5), air: (7 * i) % 200, shots: [s.ace] })));
-  save = R.recordStage(save, all[1].id, { score: 9, air: 200, shots: [all[1].ace] });
+  save = R.recordStage(save, all[1].id, { score: 9, air: 20, shots: [all[1].ace] });
   if (save.best[all[1].id].score !== 2) bad.push("わるい記録で、ベストが上書きされる");
   save = R.recordStage(save, all[1].id, { score: 3, air: 70, shots: [all[1].ace] });
   if (save.best[all[1].id].air !== 70) bad.push("点の高い記録で、ベストが上書きされない");
+  // 何秒飛んでも、点も記録もその分ふえる。長く飛んだ記録が一筆書きの点をこえても、花丸3つは消えない
+  save = R.recordStage(save, all[0].id, { score: 2, air: 1234, shots: [all[0].ace] });
+  if (save.best[all[0].id].air !== 1234 || R.flowersOf(save, all[0]) !== 3 || R.nextStageId(save, "normal") === all[0].id) bad.push("長く飛んだ記録で、一筆書きの花丸が消える");
+  if (R.flowersOf(R.recordStage(R.recordStage(R.emptySave(), "mikan-1", { score: 3, air: 900, shots: [] }), "mikan-1", { score: 1, air: 20, shots: [] }), all[0]) !== 3) bad.push("点の低い一筆書きの花丸がつかない");
   for (const level of ["normal", "hard"]) save = R.recordNumber(R.recordDaily(save, "2026-12-24", { score: 2, air: 34, shots: [shot(), shot()], par: 3, rate: 2.4 }, level), 42, { score: 3, air: 0, shots: [shot()], par: 2, rate: 1.7 }, level);
   save = { ...save, kept: { "mikan-1": 3, "hume-2": 1 }, days: ["2026-12-22", "2026-12-23"], ball: "bidama", level: "hard", seen: ["howto"], strokes: 12 };
   if (JSON.stringify(R.parseSave(R.stringifySave(save))) !== JSON.stringify(save)) bad.push("記録が元にもどらない");
@@ -253,15 +262,14 @@ async function verifyCodes() {
     const sum = Math.max(PT.LEAST_POINTS, PT.GOAL_POINTS + got * PT.KONPEITO_POINTS + ace - (strokes - 1) * PT.STROKE_COST);
     if (sum !== PT.pointsOf({ score: strokes + C.STAR_COUNT - got, air: 0 }, 1)) bad.push(`点の内わけが合わない（${strokes}打・金平糖${got}）`);
   }
-  // 飛行：長いほど点がふえ（10秒まで）、いちばん長く飛んでも一筆書きはこえない
-  for (let air = 0; air <= 250; air += 1) {
+  // 飛行：0.2秒ごとに10点。何秒でもふえる
+  for (let air = 0; air <= C.MAX_FLIGHT * 10; air += air < 250 ? 1 : 37) {
     const now = PT.airPoints(air);
-    if (now % 10 !== 0 || now > PT.airPoints(air + 1) || now !== Math.min(PT.AIR_MAX_POINTS, Math.floor(air / 2) * 10)) bad.push(`飛行の点がおかしい（${air / 10}秒：${now}点）`);
+    if (now !== Math.floor(air / 2) * 10 || PT.airPoints(air + 2) !== now + 10) bad.push(`飛行の点がおかしい（${air / 10}秒：${now}点）`);
     for (const s of all) if (PT.pointsOf({ score: 3, air }, s.rate) !== Math.round(PT.pointsOf({ score: 3, air: 0 }, s.rate) + now * s.rate)) bad.push(`${s.id} の飛行の点が、内わけと合わない（${air / 10}秒）`);
   }
-  if (PT.airPoints(PT.AIR_FULL_SECONDS * 10) !== PT.AIR_MAX_POINTS || PT.airPoints(PT.AIR_FULL_SECONDS * 10 - 1) === PT.AIR_MAX_POINTS) bad.push("飛行の点が、決めた秒数でいっぱいにならない");
   for (const s of all) if (PT.pointsOf({ score: 4, air: 20 }, 1) >= PT.targetOf(Math.min(3, s.course.par), 1)) bad.push(`${s.id} の目標が、まっすぐ2秒で届いてしまう`);
-  if (PT.pointsOf({ score: 2, air: 999 }, 1) >= PT.pointsOf({ score: 1, air: 0 }, 1)) bad.push("長く飛んだだけで、一筆書きの点をこえる");
+  for (const air of [0, 100, 1000, 6000]) if (PT.pointsOf({ score: 2, air }, 1) >= PT.pointsOf({ score: 1, air }, 1)) bad.push("同じ時間飛んだのに、一筆書きのほうが低い");
   const top = (level) => T.stagesOf(level).map((s) => s.rate);
   if (Math.min(...top("hard")) <= Math.max(...top("normal"))) bad.push("むずかしいの難しさが、ふつうより小さいステージがある");
   for (const b of R.BALLS) if (b.need > R.MAX_HANAMARU) bad.push(`ボール「${b.name}」がとどかない`);
