@@ -208,7 +208,7 @@ function beauty(f: Flight, outside: number): number {
 }
 
 function putStars(course: Course, ace: Shot): { stars: Point[]; outside: number } | null {
-  const w = createWorld(course);
+  const w = createWorld(course, true);
   const trace = fly(w, teeLie(course), ace, 0, true);
   let outside = 0;
   /** 画面の外（予備の余白 10）に出ていたわりあい */
@@ -261,7 +261,7 @@ export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omi
     return null;
   }
   const course: Course = { bodies: base.bodies, clouds: extras.clouds, warps: extras.warps, stars: [], tee: base.tee, par: 2 };
-  const world = createWorld(course);
+  const world = createWorld(course, true);
   const tee = teeLie(course);
 
   // まず、あらい格子で見込みのないものを捨てる
@@ -338,7 +338,7 @@ export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omi
     yield 1;
     if (!placed || placed.outside > 0.1) continue;
     const withStars: Course = { ...course, stars: placed.stars };
-    const w = createWorld(withStars);
+    const w = createWorld(withStars, true);
     if (!perfect(fly(w, tee, c.shot))) continue;
     const sure = sureness(w, tee, c.shot, perfect);
     yield 25;
@@ -349,7 +349,7 @@ export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omi
   if (!ace) return null;
 
   // 直接ゴールをねらうだけで金平糖がほとんど取れてしまう銀河は、つまらないので捨てる
-  const w = createWorld(ace.course);
+  const w = createWorld(ace.course, true);
   const direct = yield* surest(w, tee, first, isGoal, fine ? 20 : 5);
   if (!direct || countBits(fly(w, tee, direct.shot).stars) > 1) return null;
 

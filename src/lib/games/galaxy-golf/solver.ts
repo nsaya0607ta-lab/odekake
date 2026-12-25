@@ -184,7 +184,7 @@ export function* surest(w: World, lie: Lie, s: Scan, ok: (f: Flight) => boolean,
  * 「1打」か「どこかに着地してもう1打」で、そのスコア以下にできる確かさが、半分くらいあるところ。
  */
 export function* parOf(course: Course, fine = false): Work<{ par: number; sure2: number; sure3: number }> {
-  const w = createWorld(course);
+  const w = createWorld(course, true);
   const tee = teeLie(course);
   const first = yield* scan(w, tee, fine ? 10 : 20, fine ? 5 : 10);
   const sure = { 2: 0, 3: 0 };

@@ -7,7 +7,7 @@
  */
 import { ANGLE_STEPS, BALL_R, DT, FIELD, GUIDE_SECONDS, POWER_STEPS, STAR_COUNT } from "@/lib/games/galaxy-golf/config";
 import { canShoot, createWorld, fly, liePoint, setClock, teeLie, type World } from "@/lib/games/galaxy-golf/physics";
-import { AIR_FULL_SECONDS, airOf } from "@/lib/games/galaxy-golf/points";
+import { airOf } from "@/lib/games/galaxy-golf/points";
 import type { BallId } from "@/lib/games/galaxy-golf/progress";
 import { BALLS, hanamaruOf } from "@/lib/games/galaxy-golf/progress";
 import { countBits, missing, wrapAngle } from "@/lib/games/galaxy-golf/solver";
@@ -55,6 +55,9 @@ type Playing = { trace: FlightTrace; t: number; event: number; tricks: Trick[]; 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 const angleGap = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+
+/** これより長く飛んだら、再生を少しはやめる（秒） */
+const HURRY_AT = 10;
 
 /** 引く長さ（px）。これより短いと「やめる」 */
 const PULL_MIN = 16;
@@ -505,7 +508,7 @@ export class GalaxyScene {
     const { trace } = p;
     const audio = this.o.audio;
     const left = trace.time - p.t;
-    let rate = this.hold ? 3.2 : p.t > AIR_FULL_SECONDS && left > 1 ? 1.7 : 1;
+    let rate = this.hold ? 3.2 : p.t > HURRY_AT && left > 1 ? 1.7 : 1;
     if (!this.hold && !this.calm && trace.end === "goal" && left < 0.42 && trace.time > 0.9) rate = 0.42;
     p.t = Math.min(trace.time, p.t + dt * rate);
     const i = Math.min(trace.n - 1, Math.floor(p.t / DT));
@@ -516,9 +519,10 @@ export class GalaxyScene {
     // 飛行の時間：0.2秒ごとに知らせる（点も、そのたびにふえる）
     const air = airOf(p.t);
     if (!p.watch && Math.floor(air / 2) > Math.floor(p.air / 2)) {
-      for (const at of [AIR_FULL_SECONDS / 2, AIR_FULL_SECONDS]) {
-        if (p.air < at * 10 && air >= at * 10) this.say(`${at}秒飛行！`, x, y - 24, at === AIR_FULL_SECONDS ? "#ffe07a" : "#bfe9ff", at === AIR_FULL_SECONDS);
-      }
+      // 5秒・10秒・20秒・30秒……のところで、声をかける
+      const tens = Math.floor(air / 100);
+      if (tens > Math.floor(p.air / 100)) this.say(`${tens * 10}秒飛行！`, x, y - 24, "#ffe07a", true);
+      else if (p.air < 50 && air >= 50) this.say("5秒飛行！", x, y - 24, "#bfe9ff", false);
       p.air = air;
       this.o.onAir?.(air);
     }

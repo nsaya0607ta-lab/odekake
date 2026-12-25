@@ -5,7 +5,7 @@ import type { ChapterId } from "@/lib/games/galaxy-golf/chapters";
 import { encodeChallenge, MAX_CODE_SHOTS, type CourseRef } from "@/lib/games/galaxy-golf/code";
 import { BODIES, GUIDE_SECONDS_EASY, GUIDE_SECONDS_HARD, STAR_COUNT, type BodyKind } from "@/lib/games/galaxy-golf/config";
 import { createWorld } from "@/lib/games/galaxy-golf/physics";
-import { ACE_BONUS, AIR_FULL_SECONDS, AIR_MAX_POINTS, AIR_POINTS, airPoints, formatAir, formatPoints, formatRate, GOAL_POINTS, KONPEITO_POINTS, LEAST_POINTS, pointsOf, STROKE_COST, targetOf } from "@/lib/games/galaxy-golf/points";
+import { ACE_BONUS, AIR_POINTS, airPoints, formatAir, formatPoints, formatRate, GOAL_POINTS, KONPEITO_POINTS, LEAST_POINTS, pointsOf, STROKE_COST, targetOf } from "@/lib/games/galaxy-golf/points";
 import { hanamaruOf, type BallId, type BestRecord } from "@/lib/games/galaxy-golf/progress";
 import { advise, countBits, missing, playShots, runSliced } from "@/lib/games/galaxy-golf/solver";
 import type { Course, Level, Shot } from "@/lib/games/galaxy-golf/types";
@@ -103,7 +103,7 @@ export function HowToPlay() {
       <li>
         <b>長く飛んで着くほど、点がふえる</b>
         <span>
-          いぬの星に着いた1打が、飛んでいた時間。1秒ごとに＋{AIR_POINTS}点、{AIR_FULL_SECONDS}秒で＋{AIR_MAX_POINTS}点まで。まっすぐ入れるより、星をぐるっと回してから入れるとお得。
+          いぬの星に着いた1打が、飛んでいた時間。1秒ごとに＋{AIR_POINTS}点で、何秒でもふえる。まっすぐ入れるより、星をぐるっと回してから入れるとお得。
         </span>
       </li>
       <li>
@@ -223,6 +223,9 @@ export function GalaxyPlay({
   const [hintShot, setHintShot] = useState<Shot | null>(null);
   const [volumes, setVolumes] = useState({ bgm: 0, tap: 0 });
 
+  /** 早送りのしかたは、長く飛んだときに1回だけ伝える */
+  const toldHurry = useRef(false);
+
   const props = useRef({ ball, dogs, onFinish, onStroke, best });
   props.current = { ball, dogs, onFinish, onStroke, best };
 
@@ -266,7 +269,13 @@ export function GalaxyPlay({
         if (isFlying) props.current.onStroke();
       },
       onStar: (got) => setRun((r) => ({ ...r, got })),
-      onAir: (air) => setRun((r) => ({ ...r, air })),
+      onAir: (air) => {
+        setRun((r) => ({ ...r, air }));
+        if (air >= 100 && !toldHurry.current) {
+          toldHurry.current = true;
+          setToast("画面を押しているあいだ、早送り");
+        }
+      },
       onLanded: (end) => {
         if (end === "rest") setHintShot(null);
         setAnnounce(end === "rest" ? "着地しました" : end === "hole" ? "くろまめホールにすいこまれました。もとの場所から打ちなおし" : "まいごになりました。もとの場所から打ちなおし");
@@ -402,7 +411,8 @@ export function GalaxyPlay({
     return [e.pointerId, e.clientX - box.left, e.clientY - box.top];
   };
 
-  const rivalPoints = rival ? pointsOf(playShots(data.course, rival), rate) : null;
+  const rivalRun = rival ? playShots(data.course, rival) : null;
+  const rivalPoints = rivalRun ? (rivalRun.ok ? pointsOf(rivalRun, rate) : 0) : null;
   const points = result ? pointsOf(result, rate) : 0;
   const firstTouch = data.easy && data.ref.kind === "stage" && data.ref.id === "mikan-1" && run.shots.length === 0 && !sheet && !mapOpen && !watching && best === undefined;
   const idle = !flying && !watching && thinking === null;
@@ -538,7 +548,7 @@ export function GalaxyPlay({
             {rivalPoints !== null ? (
               <p className={styles.versus} data-win={points > rivalPoints ? "win" : points === rivalPoints ? "even" : "lose"}>
                 {points > rivalPoints ? "あなたの勝ち！" : points === rivalPoints ? "ひきわけ！" : "あいての勝ち"}
-                <span>あいては{formatPoints(rivalPoints)}点（青い点線）</span>
+                <span>{rivalPoints ? `あいては${formatPoints(rivalPoints)}点（青い点線）` : "あいては着きませんでした"}</span>
               </p>
             ) : null}
             {result.news.map((n) => (
@@ -551,7 +561,7 @@ export function GalaxyPlay({
                 </button>
               ) : null}
               <button type="button" className={result.next ? styles.subButton : styles.mainButton} onClick={restart}>
-                {result.score > 1 ? "もっと高い点へ" : airPoints(result.air) < AIR_MAX_POINTS ? "もっと長く飛ばす" : "もう一度"}
+                {result.score > 1 ? "もっと高い点へ" : "もっと長く飛ばす"}
               </button>
             </div>
             <div className={styles.tools}>
