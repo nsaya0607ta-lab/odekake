@@ -1,0 +1,270 @@
+"use client";
+
+import { useState } from "react";
+import { BATS } from "@/lib/games/batting/bats";
+import { TARGETS } from "@/lib/games/batting/config";
+import { hasBat, STAMPS, type SaveData } from "@/lib/games/batting/progress";
+import { formatPoints, POINTS } from "@/lib/games/batting/score";
+import type { AimMode, BatId, Hand } from "@/lib/games/batting/types";
+import { getBgmVolume, getTapVolume, setBgmVolume, setTapVolume } from "@/lib/sound-settings";
+import styles from "./batting.module.css";
+import { BatPicture, Icon, Sheet, StampMark } from "./ui";
+
+/* ---------- バット ---------- */
+
+/** 力の目もり（1〜5）。数字の小さなちがいを、見てわかる長さに */
+const grade = (v: number, low: number, high: number) => Math.max(1, Math.min(5, Math.round(1 + ((v - low) / (high - low)) * 4)));
+
+function Meter({ label, value }: { label: string; value: number }) {
+  return (
+    <span className={styles.meter} role="img" aria-label={`${label} 5のうち${value}`}>
+      <small>{label}</small>
+      <i>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <b key={n} data-on={n <= value || undefined} />
+        ))}
+      </i>
+    </span>
+  );
+}
+
+export function BatSheet({ save, pictures, onPick, onClose }: { save: SaveData; pictures: Map<BatId, string>; onPick: (id: BatId) => void; onClose: () => void }) {
+  return (
+    <Sheet title="バットだな" onClose={onClose} wide>
+      <p className={styles.note}>
+        スタンプが集まると、バットがふえます（いま <b>{save.stamps.length}こ</b>）。
+      </p>
+      <ul className={styles.batList}>
+        {BATS.map((b) => {
+          const open = hasBat(save, b);
+          const on = save.bat === b.id;
+          return (
+            <li key={b.id}>
+              <button type="button" className={styles.batCard} aria-pressed={on} disabled={!open} onClick={() => onPick(b.id)}>
+                <span className={styles.batPicture}>
+                  <BatPicture id={b.id} pictures={pictures} shadow={!open} />
+                  {!open ? <Icon name="lock" /> : null}
+                </span>
+                <span className={styles.batText}>
+                  <b>{open ? b.name : "？？？"}</b>
+                  {open ? (
+                    <>
+                      <small>{b.lead}</small>
+                      <span className={styles.meters}>
+                        <Meter label="飛ぶ" value={grade(b.power, 0.965, 1.05)} />
+                        <Meter label="しん" value={grade(b.meet, 0.86, 1.22)} />
+                        <Meter label="タイミング" value={grade(b.timing, 0.86, 1.16)} />
+                      </span>
+                    </>
+                  ) : (
+                    <small>スタンプ {b.need}こで届く</small>
+                  )}
+                </span>
+                {on ? <em className={styles.using}>これ！</em> : null}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <p className={styles.note}>「しん」の広さは、「じぶんでねらう」のときだけ関係します。</p>
+    </Sheet>
+  );
+}
+
+/* ---------- スタンプ帳 ---------- */
+
+const GROUPS = [
+  { id: "target", title: "まとあて" },
+  { id: "feat", title: "じまん" },
+  { id: "medal", title: "メダル" },
+] as const;
+
+export function StampSheet({ save, onClose }: { save: SaveData; onClose: () => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const picked = STAMPS.find((s) => s.id === open);
+  return (
+    <Sheet title="スタンプ帳" onClose={onClose} wide>
+      <p className={styles.note}>
+        <b>{save.stamps.length}</b> / {STAMPS.length} こ。タップすると、もらいかたがわかります。
+      </p>
+      {GROUPS.map((g) => (
+        <section key={g.id} className={styles.stampGroup}>
+          <h3>{g.title}</h3>
+          <ul>
+            {STAMPS.filter((s) => s.group === g.id).map((s) => {
+              const on = save.stamps.includes(s.id);
+              return (
+                <li key={s.id}>
+                  <button type="button" onClick={() => setOpen(open === s.id ? null : s.id)} aria-label={`${s.name}${on ? "（もらった）" : "（まだ）"}`} aria-pressed={open === s.id}>
+                    <StampMark stamp={s} on={on} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+      <p className={styles.stampTell} aria-live="polite" data-open={picked ? true : undefined}>
+        {picked ? (
+          <>
+            <b>{picked.name}</b>
+            <span>{picked.lead}</span>
+          </>
+        ) : null}
+      </p>
+    </Sheet>
+  );
+}
+
+/* ---------- 設定 ---------- */
+
+export function Volumes({ onSound }: { onSound: () => void }) {
+  const [v, setV] = useState(() => ({ bgm: getBgmVolume(), tap: getTapVolume() }));
+  return (
+    <div className={styles.volumes}>
+      <label>
+        <span>曲</span>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={v.bgm}
+          onChange={(e) => {
+            const n = Number(e.target.value);
+            setV((o) => ({ ...o, bgm: n }));
+            setBgmVolume(n);
+          }}
+        />
+      </label>
+      <label>
+        <span>効果音</span>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={v.tap}
+          onChange={(e) => {
+            const n = Number(e.target.value);
+            setV((o) => ({ ...o, tap: n }));
+            setTapVolume(n);
+            onSound();
+          }}
+        />
+      </label>
+    </div>
+  );
+}
+
+function Choice<T extends string>({ label, value, options, onPick }: { label: string; value: T; options: readonly { id: T; name: string; lead: string }[]; onPick: (v: T) => void }) {
+  return (
+    <fieldset className={styles.choice}>
+      <legend>{label}</legend>
+      {options.map((o) => (
+        <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onPick(o.id)}>
+          <b>{o.name}</b>
+          <small>{o.lead}</small>
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
+export function SettingsSheet({ save, onChange, onSound, onClose }: { save: SaveData; onChange: (part: Partial<Pick<SaveData, "aim" | "hand">>) => void; onSound: () => void; onClose: () => void }) {
+  return (
+    <Sheet title="打ちかた・音" onClose={onClose}>
+      <Choice<AimMode>
+        label="ねらい"
+        value={save.aim}
+        onPick={(aim) => onChange({ aim })}
+        options={[
+          { id: "auto", name: "おまかせ", lead: "タップのタイミングだけで打つ" },
+          { id: "self", name: "じぶんでねらう", lead: "指をすべらせて場所も合わせる。点は1.5倍" },
+        ]}
+      />
+      <Choice<Hand>
+        label="打席"
+        value={save.hand}
+        onPick={(hand) => onChange({ hand })}
+        options={[
+          { id: "right", name: "右打ち", lead: "早く振ると左へ飛ぶ" },
+          { id: "left", name: "左打ち", lead: "早く振ると右へ飛ぶ" },
+        ]}
+      />
+      <Volumes onSound={onSound} />
+    </Sheet>
+  );
+}
+
+/* ---------- あそびかた ---------- */
+
+/** タイミングの絵：早い・ジャスト・おそい と、飛ぶ向き */
+function TimingPicture({ hand }: { hand: Hand }) {
+  const k = hand === "right" ? 1 : -1;
+  return (
+    <svg viewBox="0 0 300 150" className={styles.howPicture} role="img" aria-label={hand === "right" ? "早く振ると左へ、おそいと右へ飛ぶ" : "早く振ると右へ、おそいと左へ飛ぶ"}>
+      <path d="M150 140 20 38Q150-26 280 38Z" fill="#8fce63" />
+      <path d="M150 140 88 91a80 80 0 0 1 124 0Z" fill="#d6a46c" />
+      <path d="M150 140 20 38M150 140 280 38" stroke="#fff" strokeWidth="3" />
+      <path d="M20 38Q150-26 280 38" fill="none" stroke="#1f5c49" strokeWidth="7" />
+      {([[-62 * k, 52, "はやい", "#ff9a4a"], [0, 26, "ジャスト！", "#e0402f"], [62 * k, 52, "おそい", "#4f8fe0"]] as const).map(([x, y, text, color]) => (
+        <g key={text}>
+          <path d={`M150 134Q${150 + x * 0.42} ${y + 40} ${150 + x} ${y + 12}`} fill="none" stroke={color} strokeWidth="4" strokeDasharray="1 8" strokeLinecap="round" />
+          <circle cx={150 + x} cy={y + 10} r="6" fill="#fff" stroke={color} strokeWidth="2.500" />
+          <text x={150 + x} y={y - 4} textAnchor="middle" fontSize="15" fontWeight="900" fill="#17302c" stroke="#fff" strokeWidth="4" paintOrder="stroke">
+            {text}
+          </text>
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => void }) {
+  return (
+    <Sheet title="あそびかた" onClose={onClose} wide>
+      <ol className={styles.how}>
+        <li>
+          <b>球が来たら、タップで振る</b>
+          <p>画面のどこでも大丈夫。1球に1回だけ振れます。</p>
+        </li>
+        <li>
+          <b>タイミングで、飛ぶ向きが変わる</b>
+          <TimingPicture hand={save.hand} />
+          <p>ちょうどまんなかで振ると「ジャスト！」。ぐんと伸びます。ずれすぎると、ファウルや空振りです。</p>
+        </li>
+        <li>
+          <b>飛んだ距離が、点になる</b>
+          <dl className={styles.points}>
+            <div><dt>飛距離 1m</dt><dd>{POINTS.meter}点</dd></div>
+            <div><dt>ホームラン</dt><dd>＋{formatPoints(POINTS.homer)}点</dd></div>
+            <div><dt>ジャスト！</dt><dd>＋{POINTS.just}点</dd></div>
+            <div><dt>フレブルがキャッチ</dt><dd>＋{POINTS.catch}点</dd></div>
+            <div><dt>つづけて前に打つ<small>空振りとファウルで、もとにもどる</small></dt><dd>だんだん2倍まで</dd></div>
+            <div><dt>金のボール（10球め・20球め）</dt><dd>2倍</dd></div>
+          </dl>
+        </li>
+        <li>
+          <b>グラウンドの的をねらう</b>
+          <dl className={styles.points}>
+            {TARGETS.map((t) => (
+              <div key={t.id}>
+                <dt>
+                  {t.name}
+                  <small>{t.lead}</small>
+                </dt>
+                <dd>＋{formatPoints(t.points)}点</dd>
+              </div>
+            ))}
+          </dl>
+        </li>
+        <li>
+          <b>「じぶんでねらう」にすると、点が1.5倍</b>
+          <p>指をおいてすべらせると、だ円のカーソルが動きます。赤い輪（しん）を球に合わせて、指をはなすと振ります。球が近いときは、もう1本の指でタップしても振れます。設定のボタンから切りかえられます。</p>
+        </li>
+      </ol>
+      <p className={styles.note}>パソコンでは、クリックかスペースキーで振ります。ねらいはマウスか矢印キーです。</p>
+    </Sheet>
+  );
+}

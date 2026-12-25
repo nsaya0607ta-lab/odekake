@@ -1,0 +1,614 @@
+/**
+ * わんこバッティングセンターの音（Web Audio でその場で作る。音のファイルは使わない）
+ * =============================================================
+ * ・バットごとの当たりの音、マシンの音、的の音、歓声、花火
+ * ・打席ごとの曲と、その季節の音（うぐいす・ひぐらし・鈴虫・風など）
+ * ・音量はアプリの設定（BGM・タップ音のスライダー）にしたがう。遊んでいる間はアプリのBGMを止める
+ */
+import { getAudioContext, resumeAudioContext } from "@/lib/audio-context";
+import { setBgmSuppressed } from "@/lib/bgm-engine";
+import type { BatSpec } from "@/lib/games/batting/bats";
+import type { ThemeId } from "@/lib/games/batting/cages";
+import type { TargetId } from "@/lib/games/batting/types";
+import { DEFAULT_BGM_VOLUME, getBgmVolume, getTapVolume, SOUND_SETTINGS_EVENT, sliderToGain } from "@/lib/sound-settings";
+
+type Rig = { ac: AudioContext; master: GainNode; sfx: GainNode; bgm: GainNode; amb: GainNode; echo: DelayNode; noise: AudioBuffer };
+
+const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+const _ = null;
+
+/** 曲の骨組み（ルートからの半音）。王道進行を、打席ごとに速さ・高さ・音色を変えて */
+const CHORDS: number[][] = [[5, 9, 12, 16], [7, 11, 14, 17], [4, 7, 11, 14], [9, 12, 16, 19], [2, 5, 9, 12], [7, 11, 14, 17], [0, 4, 7, 11], [0, 4, 7, 10]];
+const LEADS: (number | null)[][] = [
+  [9, _, 7, 9, _, 12, _, _, 11, _, 9, 7, _, 2, _, _, 7, _, 4, 7, _, 11, _, _, 12, _, 11, 9, _, 4, _, _, 5, _, 9, 12, _, 9, _, 5, 7, _, 11, 14, _, 11, _, 7, 16, _, 14, 12, _, 7, _, _, _, _, 4, 7, 10, _, _, _],
+  [_, 12, _, 9, 12, _, 16, _, 14, _, _, 11, _, 7, _, _, _, 11, _, 7, 11, _, 14, _, 12, _, _, 9, _, 4, _, _, _, 5, 9, _, 14, _, 12, _, 11, _, 14, _, 17, _, 14, _, 16, _, _, 12, _, 14, 16, _, 12, _, _, _, _, _, _, _],
+];
+/** お祭りの曲（ふえ） */
+const MATSURI: (number | null)[] = [12, _, 12, 15, 17, _, 15, _, 12, _, 10, 12, 7, _, _, _, 10, _, 10, 12, 15, _, 12, _, 10, 7, 5, 7, 10, _, _, _, 12, _, 12, 15, 17, _, 19, _, 17, _, 15, 17, 12, _, _, _, 15, 12, 10, 12, 7, _, 10, _, 12, _, _, _, _, _, _, _];
+
+type Song = { root: number; beat: number; lead: "keys" | "flute" | "bell"; drums: "soft" | "festival" | "brush" | "none"; swing: number };
+const SONGS: Record<ThemeId, Song> = {
+  hiru: { root: 60, beat: 0.27, lead: "keys", drums: "soft", swing: 0.14 },
+  yuyake: { root: 57, beat: 0.31, lead: "keys", drums: "brush", swing: 0.2 },
+  sakura: { root: 62, beat: 0.29, lead: "flute", drums: "brush", swing: 0.1 },
+  matsuri: { root: 57, beat: 0.235, lead: "flute", drums: "festival", swing: 0.22 },
+  yuki: { root: 65, beat: 0.34, lead: "bell", drums: "none", swing: 0 },
+  hoshi: { root: 59, beat: 0.28, lead: "bell", drums: "soft", swing: 0.08 },
+};
+
+export class BattingAudio {
+  private rig: Rig | null = null;
+  private timer = 0;
+  private step = 0;
+  private nextAt = 0;
+  private ambAt = 0;
+  private paused = false;
+  private song: ThemeId = "hiru";
+  private motor: { osc: OscillatorNode; gain: GainNode } | null = null;
+  private onSettings = () => this.applyVolume();
+  private onVisible = () => this.applyVolume();
+
+  constructor() {
+    setBgmSuppressed(true);
+    window.addEventListener(SOUND_SETTINGS_EVENT, this.onSettings);
+    document.addEventListener("visibilitychange", this.onVisible);
+  }
+
+  /** 画面に触れたときに呼ぶ（iPhone は、それまで音を出せない） */
+  ensure(): void {
+    if (!this.rig) {
+      try {
+        const ac = getAudioContext();
+        const gain = () => ac.createGain();
+        const master = gain();
+        const sfx = gain();
+        const bgm = gain();
+        const amb = gain();
+        const comp = ac.createDynamicsCompressor();
+        comp.threshold.value = -14;
+        comp.ratio.value = 5;
+        comp.attack.value = 0.002;
+        // 球場らしい、少しおくれたひびき
+        const echo = ac.createDelay(1);
+        echo.delayTime.value = 0.19;
+        const back = gain();
+        back.gain.value = 0.3;
+        const soft = ac.createBiquadFilter();
+        soft.type = "lowpass";
+        soft.frequency.value = 2600;
+        echo.connect(soft);
+        soft.connect(back);
+        back.connect(echo);
+        soft.connect(master);
+        sfx.connect(master);
+        bgm.connect(master);
+        amb.connect(master);
+        master.connect(comp);
+        comp.connect(ac.destination);
+        const noise = ac.createBuffer(1, Math.floor(ac.sampleRate * 2), ac.sampleRate);
+        const d = noise.getChannelData(0);
+        for (let i = 0; i < d.length; i += 1) d[i] = Math.random() * 2 - 1;
+        this.rig = { ac, master, sfx, bgm, amb, echo, noise };
+        this.applyVolume();
+        this.timer = window.setInterval(() => this.playAhead(), 90);
+      } catch {
+        this.rig = null;
+      }
+    }
+    void resumeAudioContext();
+  }
+
+  private applyVolume(): void {
+    const rig = this.rig;
+    if (!rig) return;
+    const slider = getBgmVolume();
+    const scale = slider <= 0 ? 0 : Math.min(1.6, sliderToGain(slider) / sliderToGain(DEFAULT_BGM_VOLUME));
+    const t = rig.ac.currentTime;
+    rig.master.gain.setTargetAtTime(document.hidden ? 0 : 0.92, t, 0.04);
+    rig.sfx.gain.setTargetAtTime(sliderToGain(getTapVolume()), t, 0.03);
+    rig.bgm.gain.setTargetAtTime(scale * (this.paused ? 0.16 : 0.42), t, 0.12);
+    rig.amb.gain.setTargetAtTime(scale * 0.5, t, 0.1);
+  }
+
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    this.applyVolume();
+  }
+
+  setSong(song: ThemeId): void {
+    if (this.song === song) return;
+    this.song = song;
+    this.step = 0;
+    this.nextAt = 0;
+    this.ambAt = 0;
+  }
+
+  destroy(): void {
+    window.clearInterval(this.timer);
+    window.removeEventListener(SOUND_SETTINGS_EVENT, this.onSettings);
+    document.removeEventListener("visibilitychange", this.onVisible);
+    this.stopMotor();
+    if (this.rig) {
+      const { master, ac, echo } = this.rig;
+      master.gain.setTargetAtTime(0, ac.currentTime, 0.05);
+      window.setTimeout(() => {
+        master.disconnect();
+        echo.disconnect();
+      }, 400);
+      this.rig = null;
+    }
+    setBgmSuppressed(false);
+  }
+
+  /* ---------- 音のもと ---------- */
+
+  /** 高さが freq から to へ動く、短い音 */
+  private tone(freq: number, to: number, dur: number, vol: number, opts: { type?: OscillatorType; delay?: number; attack?: number; dest?: AudioNode; echo?: number } = {}): void {
+    const rig = this.rig;
+    if (!rig) return;
+    const { type = "sine", delay = 0, attack = 0.003, dest = rig.sfx, echo = 0 } = opts;
+    const at = rig.ac.currentTime + delay;
+    const o = rig.ac.createOscillator();
+    const g = rig.ac.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(Math.max(20, freq), at);
+    if (to !== freq) o.frequency.exponentialRampToValueAtTime(Math.max(20, to), at + dur);
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(vol, at + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + Math.max(attack + 0.01, dur));
+    o.connect(g);
+    g.connect(dest);
+    if (echo) {
+      const s = rig.ac.createGain();
+      s.gain.value = echo;
+      g.connect(s);
+      s.connect(rig.echo);
+    }
+    o.start(at);
+    o.stop(at + dur + 0.05);
+  }
+
+  /** ざらっとした音 */
+  private puff(freq: number, to: number, dur: number, vol: number, opts: { q?: number; delay?: number; type?: BiquadFilterType; attack?: number; dest?: AudioNode; echo?: number } = {}): void {
+    const rig = this.rig;
+    if (!rig) return;
+    const { q = 1, delay = 0, type = "bandpass", attack = 0.002, dest = rig.sfx, echo = 0 } = opts;
+    const at = rig.ac.currentTime + delay;
+    const src = rig.ac.createBufferSource();
+    src.buffer = rig.noise;
+    src.loop = true;
+    const f = rig.ac.createBiquadFilter();
+    f.type = type;
+    f.Q.value = q;
+    f.frequency.setValueAtTime(freq, at);
+    f.frequency.exponentialRampToValueAtTime(Math.max(40, to), at + dur);
+    const g = rig.ac.createGain();
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.linearRampToValueAtTime(vol, at + attack);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + Math.max(attack + 0.01, dur));
+    src.connect(f);
+    f.connect(g);
+    g.connect(dest);
+    if (echo) {
+      const s = rig.ac.createGain();
+      s.gain.value = echo;
+      g.connect(s);
+      s.connect(rig.echo);
+    }
+    src.start(at, Math.random() * 1.2);
+    src.stop(at + dur + 0.05);
+  }
+
+  /** いくつもの高さが、いっしょに鳴ってのこる（金属・鐘） */
+  private ring(parts: readonly (readonly [number, number, number])[], vol: number, echo = 0.25, delay = 0): void {
+    for (const [freq, amp, dur] of parts) this.tone(freq, freq * 0.997, dur, vol * amp, { echo, delay, attack: 0.0015 });
+  }
+
+  /* ---------- 画面 ---------- */
+
+  tap(): void {
+    this.tone(620, 760, 0.07, 0.1);
+  }
+  beep(high = false): void {
+    this.tone(high ? 1320 : 880, high ? 1320 : 880, high ? 0.22 : 0.1, 0.1, { type: "triangle", echo: 0.2 });
+  }
+  tick(i: number): void {
+    this.tone(700 + i * 26, 760 + i * 26, 0.05, 0.07, { type: "triangle" });
+  }
+  stamp(delay = 0): void {
+    this.tone(170, 80, 0.13, 0.34, { delay });
+    this.puff(900, 300, 0.07, 0.16, { delay });
+  }
+  chime(level: number, delay = 0): void {
+    const notes = [0, 4, 7, 12, 16, 19, 24].slice(0, 3 + level * 2);
+    notes.forEach((n, i) => this.tone(mtof(72 + n), mtof(72 + n), 0.55, 0.14, { delay: delay + i * 0.075, echo: 0.35, type: "triangle" }));
+  }
+
+  /* ---------- マシン ---------- */
+
+  windup(dur: number): void {
+    const rig = this.rig;
+    if (!rig) return;
+    this.stopMotor();
+    const t = rig.ac.currentTime;
+    const osc = rig.ac.createOscillator();
+    const f = rig.ac.createBiquadFilter();
+    const gain = rig.ac.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(46, t);
+    osc.frequency.linearRampToValueAtTime(78, t + dur * 0.76);
+    osc.frequency.exponentialRampToValueAtTime(150, t + dur);
+    f.type = "lowpass";
+    f.frequency.value = 420;
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.055, t + 0.12);
+    gain.gain.setValueAtTime(0.055, t + dur * 0.95);
+    gain.gain.linearRampToValueAtTime(0, t + dur + 0.05);
+    osc.connect(f);
+    f.connect(gain);
+    gain.connect(rig.sfx);
+    osc.start(t);
+    osc.stop(t + dur + 0.1);
+    this.motor = { osc, gain };
+    for (let i = 0; i < 7; i += 1) this.puff(2400, 1700, 0.02, 0.05, { delay: (i / 7) * dur * 0.8, q: 5 });
+  }
+
+  /** マシンの音をとめる（とちゅうで休んだとき） */
+  hush(): void {
+    this.stopMotor();
+  }
+
+  private stopMotor(): void {
+    if (!this.motor || !this.rig) return;
+    const { osc, gain } = this.motor;
+    this.motor = null;
+    gain.gain.cancelScheduledValues(this.rig.ac.currentTime);
+    gain.gain.setTargetAtTime(0, this.rig.ac.currentTime, 0.02);
+    try {
+      osc.stop(this.rig.ac.currentTime + 0.1);
+    } catch {
+      // もう止まっている
+    }
+  }
+
+  /** うでがはじけて、球が出る。dur は、手もとに届くまで */
+  release(dur: number, gold: boolean): void {
+    this.puff(1900, 500, 0.09, 0.22, { q: 0.8 });
+    this.ring([[880, 0.5, 0.12], [1460, 0.35, 0.09]], 0.12, 0.2);
+    this.puff(500, 1500, dur, 0.09, { attack: dur * 0.94, q: 1.4 });
+    if (gold) for (let i = 0; i < 5; i += 1) this.tone(mtof(84 + [0, 4, 7, 12, 16][i]!), mtof(84 + [0, 4, 7, 12, 16][i]!), 0.4, 0.06, { delay: i * 0.05, echo: 0.4 });
+  }
+
+  /** 後ろのマットに当たる */
+  thud(speed: number): void {
+    const v = Math.min(1, speed / 150);
+    this.tone(150, 62, 0.14, 0.36 * (0.6 + v * 0.4));
+    this.puff(1300, 420, 0.09, 0.26 * (0.6 + v * 0.4), { q: 0.7, echo: 0.25 });
+  }
+
+  whiff(): void {
+    this.puff(500, 2600, 0.11, 0.22, { attack: 0.07, q: 1.2 });
+    this.puff(2400, 700, 0.14, 0.12, { delay: 0.09, q: 1.1 });
+  }
+
+  /* ---------- 当たり ---------- */
+
+  hit(sound: BatSpec["sound"], quality: number, just: boolean): void {
+    const q = Math.max(0.2, quality);
+    const v = 0.3 + 0.7 * q;
+    const wet = just ? 0.62 : 0.2 + q * 0.2;
+    // どのバットにもある、当たった瞬間の「カッ」と、手ごたえ
+    this.puff(3600, 1500, 0.026, 0.62 * v, { q: 0.6, echo: wet * 0.6 });
+    this.tone(190, 74, 0.1, 0.5 * v);
+    const dull = q < 0.55;
+    const long = dull ? 0.4 : 1;
+    if (sound === "metal" || sound === "gold") {
+      this.ring([[1985, 0.8, 0.9 * long], [2960, 1, 0.75 * long], [4210, 0.55, 0.5 * long], [5630, 0.36, 0.34 * long], [7480, 0.18, 0.2]], 0.24 * v * (dull ? 0.6 : 1), wet);
+      if (sound === "gold") for (let i = 0; i < 5; i += 1) this.tone(mtof(81 + [0, 4, 7, 11, 14][i]!), mtof(81 + [0, 4, 7, 11, 14][i]!), 0.7, 0.055 * v, { delay: 0.03 + i * 0.045, echo: 0.5 });
+    } else if (sound === "iron") {
+      this.tone(120, 44, 0.24, 0.6 * v);
+      this.ring([[612, 1, 0.95 * long], [1522, 0.8, 0.8 * long], [2480, 0.5, 0.55 * long], [3760, 0.3, 0.3]], 0.26 * v, wet);
+    } else if (sound === "bone") {
+      this.ring([[1130, 1, 0.17], [1790, 0.7, 0.13], [2670, 0.4, 0.08]], 0.4 * v, wet);
+    } else if (sound === "bread") {
+      this.puff(900, 380, 0.1, 0.5 * v, { q: 0.9, echo: wet * 0.5 });
+      this.ring([[410, 1, 0.11], [690, 0.5, 0.07]], 0.4 * v, wet);
+    } else if (sound === "daikon") {
+      this.tone(330, 150, 0.17, 0.6 * v, { echo: wet });
+      this.puff(1500, 600, 0.06, 0.3 * v, { q: 0.8 });
+      this.tone(760, 420, 0.06, 0.2 * v);
+    } else if (sound === "negi") {
+      this.puff(2400, 1200, 0.07, 0.55 * v, { q: 0.7, echo: wet });
+      this.tone(520, 1150, 0.09, 0.26 * v, { echo: wet });
+    } else {
+      this.ring([[792, 1, 0.16 * long + 0.04], [1310, 0.8, 0.13 * long + 0.03], [2020, 0.45, 0.09], [3050, 0.24, 0.05]], 0.44 * v, wet);
+    }
+    if (just) {
+      this.puff(5200, 2200, 0.5, 0.075, { q: 0.6, echo: 0.5 });
+      this.tone(mtof(88), mtof(95), 0.4, 0.06, { echo: 0.5, delay: 0.02 });
+    }
+  }
+
+  bounce(speed: number): void {
+    const v = Math.min(1, speed / 32);
+    this.tone(170, 84, 0.08, 0.16 * v);
+    this.puff(700, 260, 0.06, 0.14 * v, { q: 0.7 });
+  }
+
+  fence(): void {
+    this.tone(150, 80, 0.14, 0.34, { echo: 0.3 });
+    this.ring([[372, 0.8, 0.3], [618, 0.6, 0.24], [1010, 0.35, 0.16]], 0.16, 0.4);
+    for (let i = 0; i < 5; i += 1) this.puff(1900, 1300, 0.03, 0.09 / (i + 1), { delay: 0.05 + i * 0.045, q: 3 });
+  }
+
+  caught(): void {
+    this.puff(1100, 380, 0.07, 0.3, { q: 0.8, echo: 0.2 });
+    this.tone(210, 110, 0.09, 0.26);
+    this.bark(0.16, 1.05);
+    this.chime(0, 0.14);
+  }
+
+  /* ---------- 的 ---------- */
+
+  target(id: TargetId): void {
+    if (id === "taiko") {
+      for (const [d, v] of [[0, 1], [0.21, 0.7], [0.4, 1.1]] as const) {
+        this.tone(118, 52, 0.75, 0.75 * v, { delay: d, echo: 0.35 });
+        this.puff(420, 120, 0.12, 0.34 * v, { delay: d, q: 0.6 });
+      }
+    } else if (id === "bell") {
+      this.ring([[116, 1, 4.6], [117.3, 0.8, 4.2], [232, 0.7, 3.2], [311, 0.6, 2.6], [463, 0.42, 1.7], [622, 0.28, 1.1], [905, 0.18, 0.6]], 0.34, 0.45);
+      this.puff(1400, 500, 0.05, 0.2);
+    } else if (id === "balloonA" || id === "balloonB") {
+      this.puff(2600, 500, 0.1, 0.62, { q: 0.5, echo: 0.4 });
+      this.tone(420, 90, 0.12, 0.34);
+      this.chime(1, 0.1);
+    } else if (id === "machine") {
+      this.ring([[520, 1, 0.32], [1240, 0.7, 0.24], [2110, 0.4, 0.16]], 0.32, 0.3);
+      for (let i = 0; i < 6; i += 1) this.tone(230 + (i % 2) * 190, 330 - (i % 2) * 120, 0.09, 0.15 * (1 - i / 7), { delay: 0.12 + i * 0.075, type: "triangle" });
+    } else if (id === "screen") {
+      this.tone(130, 46, 0.4, 0.55, { echo: 0.4 });
+      this.puff(2400, 700, 0.3, 0.3, { q: 0.6, echo: 0.3 });
+      this.chime(1, 0.18);
+    } else if (id === "board") {
+      this.ring([[660, 1, 0.8], [990, 0.8, 0.7], [1480, 0.5, 0.5]], 0.28, 0.5);
+      this.chime(2, 0.12);
+    } else if (id === "neko") {
+      this.meow();
+      for (let i = 0; i < 9; i += 1) this.ring([[2300 + (i % 3) * 260, 1, 0.22], [3900 + (i % 3) * 300, 0.5, 0.14]], 0.1, 0.35, 0.3 + i * 0.07);
+    } else {
+      [0, 7, 4, 12, 7, 16, 12, 19, 16, 24].forEach((n, i) => this.tone(mtof(72 + n), mtof(72 + n), 0.7, 0.12, { delay: i * 0.1, echo: 0.45 }));
+    }
+  }
+
+  private meow(): void {
+    const rig = this.rig;
+    if (!rig) return;
+    const at = rig.ac.currentTime + 0.04;
+    const o = rig.ac.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(430, at);
+    o.frequency.linearRampToValueAtTime(720, at + 0.16);
+    o.frequency.linearRampToValueAtTime(610, at + 0.42);
+    o.frequency.linearRampToValueAtTime(420, at + 0.68);
+    const g = rig.ac.createGain();
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(0.4, at + 0.07);
+    g.gain.setValueAtTime(0.4, at + 0.4);
+    g.gain.exponentialRampToValueAtTime(0.001, at + 0.72);
+    for (const [from, mid, to, q, vol] of [[500, 1250, 700, 6, 0.55], [2100, 2700, 1900, 8, 0.24]] as const) {
+      const f = rig.ac.createBiquadFilter();
+      f.type = "bandpass";
+      f.Q.value = q;
+      f.frequency.setValueAtTime(from, at);
+      f.frequency.linearRampToValueAtTime(mid, at + 0.2);
+      f.frequency.linearRampToValueAtTime(to, at + 0.66);
+      const a = rig.ac.createGain();
+      a.gain.value = vol;
+      o.connect(f);
+      f.connect(a);
+      a.connect(g);
+    }
+    g.connect(rig.sfx);
+    o.start(at);
+    o.stop(at + 0.76);
+  }
+
+  /** わん！（母音の山を2つ通した、短い声） */
+  bark(delay = 0, pitch = 1): void {
+    const rig = this.rig;
+    if (!rig) return;
+    const at = rig.ac.currentTime + delay;
+    const o = rig.ac.createOscillator();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(250 * pitch, at);
+    o.frequency.exponentialRampToValueAtTime(470 * pitch, at + 0.045);
+    o.frequency.exponentialRampToValueAtTime(210 * pitch, at + 0.17);
+    const g = rig.ac.createGain();
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(0.42, at + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.19);
+    for (const [freq, q, vol] of [[780, 5, 0.55], [1500, 7, 0.32], [2700, 6, 0.1]] as const) {
+      const f = rig.ac.createBiquadFilter();
+      f.type = "bandpass";
+      f.frequency.value = freq * (0.9 + pitch * 0.1);
+      f.Q.value = q;
+      const a = rig.ac.createGain();
+      a.gain.value = vol;
+      o.connect(f);
+      f.connect(a);
+      a.connect(g);
+    }
+    g.connect(rig.sfx);
+    o.start(at);
+    o.stop(at + 0.22);
+  }
+
+  /* ---------- 歓声と花火 ---------- */
+
+  /** level 0〜1 */
+  cheer(level: number, dur = 1.8): void {
+    const v = 0.05 + level * 0.13;
+    for (const [f, k] of [[760, 1], [1250, 0.8], [2100, 0.4]] as const) this.puff(f, f * 1.16, dur, v * k, { q: 1.5, attack: dur * 0.2, echo: 0.2 });
+    // はくしゅ
+    const n = Math.round(14 + level * 46);
+    for (let i = 0; i < n; i += 1) this.puff(1500 + Math.random() * 1400, 1100, 0.02, 0.035 + level * 0.04 * Math.random(), { delay: 0.08 + Math.random() * dur * 0.9, q: 1.8 });
+    if (level > 0.7) for (const d of [0.25, 0.75]) this.tone(1700, 2500, 0.26, 0.035, { delay: d, attack: 0.04, echo: 0.3 });
+  }
+
+  boom(size: number): void {
+    const v = Math.min(1, size);
+    this.tone(96, 38, 0.55, 0.36 * v, { echo: 0.4 });
+    this.puff(900, 120, 0.42, 0.26 * v, { q: 0.5, type: "lowpass", echo: 0.35 });
+    for (let i = 0; i < 9; i += 1) this.puff(4200, 3000, 0.02, 0.05 * v, { delay: 0.25 + Math.random() * 0.6, q: 2 });
+  }
+
+  /** ホームランのファンファーレ */
+  fanfare(): void {
+    const rig = this.rig;
+    if (!rig) return;
+    const root = SONGS[this.song].root;
+    const notes: [number, number, number][] = [[7, 0, 0.12], [7, 0.13, 0.12], [7, 0.26, 0.12], [12, 0.39, 0.3], [9, 0.7, 0.16], [12, 0.87, 0.16], [16, 1.04, 0.7]];
+    for (const [n, d, len] of notes) for (const [add, vol] of [[0, 0.09], [-5, 0.05], [-12, 0.05]] as const) {
+      const at = rig.ac.currentTime + d;
+      const o = rig.ac.createOscillator();
+      const f = rig.ac.createBiquadFilter();
+      const g = rig.ac.createGain();
+      o.type = "sawtooth";
+      o.frequency.value = mtof(root + 12 + n + add);
+      f.type = "lowpass";
+      f.frequency.setValueAtTime(700, at);
+      f.frequency.linearRampToValueAtTime(3400, at + 0.05);
+      f.frequency.linearRampToValueAtTime(1500, at + len);
+      g.gain.setValueAtTime(0, at);
+      g.gain.linearRampToValueAtTime(vol, at + 0.02);
+      g.gain.setValueAtTime(vol * 0.85, at + len * 0.7);
+      g.gain.linearRampToValueAtTime(0, at + len + 0.06);
+      o.connect(f);
+      f.connect(g);
+      g.connect(rig.sfx);
+      g.connect(rig.echo);
+      o.start(at);
+      o.stop(at + len + 0.1);
+    }
+  }
+
+  /* ---------- 曲 ---------- */
+
+  private playAhead(): void {
+    const rig = this.rig;
+    if (!rig || document.hidden || rig.ac.state !== "running") return;
+    const s = SONGS[this.song];
+    const now = rig.ac.currentTime;
+    if (this.nextAt < now - 0.4) this.nextAt = now + 0.12;
+    while (this.nextAt < now + 0.34) {
+      this.note(s, this.step, this.nextAt - now + (this.step % 2 ? s.beat * s.swing : 0));
+      this.step += 1;
+      this.nextAt += s.beat;
+    }
+    if (now > this.ambAt) this.ambAt = now + this.ambience();
+  }
+
+  private note(s: Song, step: number, delay: number): void {
+    const rig = this.rig!;
+    const i = step % 64;
+    const bar = Math.floor(i / 8);
+    const k = i % 8;
+    const round = Math.floor(step / 64);
+    const chord = s.drums === "festival" ? [[0, 7, 12], [0, 7, 12], [-2, 5, 10], [-2, 5, 10], [0, 7, 12], [3, 7, 12], [-2, 5, 10], [0, 7, 12]][bar]! : CHORDS[bar]!;
+    const to = rig.bgm;
+    // 低い音
+    if (k === 0 || k === 3 || k === 4 || (k === 7 && bar % 2)) {
+      const low = chord[0]! % 12;
+      const f = mtof(s.root - 24 + low + (k === 4 ? 7 : 0));
+      this.tone(f, f, s.beat * 1.7, k === 3 ? 0.13 : 0.2, { type: "triangle", delay, dest: to, attack: 0.008 });
+    }
+    // 和音
+    if (s.drums !== "festival" && (k === 0 || k === 3 || k === 6)) {
+      const dur = k === 0 ? s.beat * 2.8 : s.beat * 1.3;
+      for (const n of chord) {
+        const f = mtof(s.root + (n > 14 ? n - 12 : n));
+        this.tone(f, f, dur, 0.034, { type: "triangle", delay, dest: to, attack: 0.012 });
+        this.tone(f * 2, f * 2, dur * 0.5, 0.011, { delay, dest: to });
+      }
+    }
+    // メロディ（2まわりに1回は、お休み）
+    if (round % 4 !== 3) {
+      const line = s.drums === "festival" ? MATSURI : LEADS[round % 2]!;
+      const n = line[i];
+      if (n !== null && n !== undefined) {
+        const f = mtof(s.root + 12 + n);
+        if (s.lead === "flute") {
+          this.tone(f * 0.985, f, s.beat * 1.5, 0.075, { delay, dest: to, attack: 0.03, echo: 0.12 });
+          this.puff(f * 2, f * 2, s.beat * 1.1, 0.02, { delay, dest: to, q: 9, attack: 0.02 });
+        } else if (s.lead === "bell") {
+          this.tone(f, f, s.beat * 4, 0.075, { delay, dest: to, echo: 0.24 });
+          this.tone(f * 3.01, f * 3, s.beat * 1.6, 0.018, { delay, dest: to });
+        } else {
+          this.tone(f, f, s.beat * 2.2, 0.07, { type: "triangle", delay, dest: to, echo: 0.14 });
+          this.tone(f * 4, f * 4, 0.08, 0.018, { delay, dest: to });
+        }
+      }
+    }
+    // リズム
+    const kick = (v: number) => this.tone(125, 46, 0.15, v, { delay, dest: to });
+    const snare = (v: number) => this.puff(2000, 1300, 0.1, v, { delay, dest: to, q: 0.7 });
+    const hat = (v: number) => this.puff(7800, 7200, 0.035, v, { delay, dest: to, type: "highpass" });
+    if (s.drums === "soft") {
+      if (k === 0 || k === 5) kick(0.24);
+      if (k === 2 || k === 6) snare(0.075);
+      hat(k % 2 ? 0.022 : 0.036);
+    } else if (s.drums === "brush") {
+      if (k === 0) kick(0.17);
+      if (k === 2 || k === 6) snare(0.04);
+      if (k % 2 === 0) hat(0.02);
+    } else if (s.drums === "festival") {
+      if (k === 0 || k === 3 || k === 4 || (bar % 4 === 3 && k > 4)) {
+        this.tone(k === 0 ? 105 : 140, 58, 0.24, k === 0 ? 0.32 : 0.2, { delay, dest: to });
+        this.puff(500, 200, 0.05, 0.08, { delay, dest: to, q: 0.7 });
+      }
+      if (k === 2 || k === 6 || k === 7) this.ring_(2500, delay, 0.028, to);
+    }
+  }
+
+  /** お祭りの、かね（ちゃんちき） */
+  private ring_(freq: number, delay: number, vol: number, dest: AudioNode): void {
+    for (const [r, a] of [[1, 1], [1.52, 0.7], [2.31, 0.4]] as const) this.tone(freq * r, freq * r, 0.13, vol * a, { delay, dest });
+  }
+
+  /** 季節の音。つぎまでの秒数を返す */
+  private ambience(): number {
+    const dest = this.rig!.amb;
+    const r = Math.random;
+    if (this.song === "hiru") {
+      // すずめ
+      const n = 2 + Math.floor(r() * 3);
+      const base = 3600 + r() * 900;
+      for (let i = 0; i < n; i += 1) this.tone(base * (1 + r() * 0.12), base * 0.8, 0.07, 0.05, { delay: i * 0.13, dest });
+      return 1.6 + r() * 3.4;
+    }
+    if (this.song === "sakura") {
+      // ホー……ホケキョ
+      this.tone(1180, 1220, 0.85, 0.055, { attack: 0.3, dest, echo: 0.25 });
+      this.tone(1900, 3000, 0.09, 0.07, { delay: 0.95, dest, echo: 0.25 });
+      this.tone(3150, 2300, 0.1, 0.07, { delay: 1.06, dest, echo: 0.25 });
+      this.tone(2300, 2900, 0.2, 0.06, { delay: 1.18, dest, echo: 0.25 });
+      return 7 + r() * 7;
+    }
+    if (this.song === "yuyake") {
+      // ひぐらし（カナカナカナ…）
+      const base = 3500 + r() * 350;
+      for (let i = 0; i < 17; i += 1) this.tone(base * (1 + i * 0.004), base * 0.985, 0.07, 0.042 * Math.sin(((i + 2) / 19) * Math.PI), { delay: i * (0.094 - i * 0.0014), type: "triangle", dest });
+      return 5 + r() * 5;
+    }
+    if (this.song === "matsuri" || this.song === "hoshi") {
+      // 鈴虫（リーン、リーン）
+      const base = 4150 + r() * 260;
+      for (let k = 0; k < 2; k += 1) for (let i = 0; i < 13; i += 1) this.tone(base, base * 1.004, 0.045, 0.028 * Math.sin(((i + 1) / 14) * Math.PI), { delay: k * 0.62 + i * 0.038, dest });
+      return 2.2 + r() * 2.2;
+    }
+    // 雪の夜の、風
+    this.puff(330, 520, 4.4, 0.075, { attack: 2, q: 1.8, dest });
+    return 4.4 + r() * 3;
+  }
+}
