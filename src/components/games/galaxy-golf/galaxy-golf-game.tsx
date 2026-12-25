@@ -13,6 +13,8 @@ import {
   dailyStreak,
   emptySave,
   flowersOf,
+  flagOf,
+  flagTotal,
   hanamaruOf,
   hanamaruTotal,
   hasBall,
@@ -40,7 +42,7 @@ import styles from "./galaxy-golf.module.css";
 import { GalaxyPlay, HowToPlay, type FinishReport, type PlayCourse } from "./play";
 import { GalaxyPreview } from "./preview";
 import type { DogPose } from "./scene";
-import { BallPicture, Hanamaru, HanamaruRow, Icon, Sheet } from "./ui";
+import { BallPicture, GoalFlag, Hanamaru, HanamaruRow, Icon, Sheet } from "./ui";
 
 const FACE: Record<ChapterId, BadgeKind> = { mikan: "mikan", daifuku: "daifuku", temari: "temari", ume: "ume", tsukimi: "dango", chikuwa: "warp" };
 const DAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -341,7 +343,8 @@ export function GalaxyGolfGame({ userId, today, dogs, challengeCode }: { userId:
           <ul className={styles.notes}>
             <li>銀河の時計は、球が飛んでいるあいだだけ進みます。回っている月は、打つまでじっと待っていてくれます。</li>
             <li>すいこまれた・まいごになったときは、もとの場所から打ちなおし。打った数はふえて、取った金平糖はもどります。</li>
-            <li>花丸は、クリアで1つ、「目標」の点に届けば2つ、一筆書きで3つ。花丸をためると、新しいボールがとどきます。</li>
+            <li>花丸は、クリアで1つ。画面の上に出ている点に届くと、2つ・3つにふえます。何打かかってもかまいません。花丸をためると、新しいボールがとどきます。</li>
+            <li>1打ゴールの旗は、花丸とは別の、うでだめし。いちど取れば、消えません。</li>
             <li>「むずかしい」は、銀河が全部ちがいます。ルールは同じで、ねらいの線が半分になります。花丸も、とどくボールも別です。</li>
             <li>飛んでいるあいだ、画面を押しつづけると早送りになります。</li>
             <li>記録はこの端末に保存されます。</li>
@@ -401,6 +404,7 @@ function Lobby({
   const hard = level === "hard";
   const total = hanamaruTotal(save, level);
   const points = pointsTotal(save, level);
+  const flags = flagTotal(save, level);
   const next = findStage(nextStageId(save, level))!;
   const nextData = useMemo(() => stageData(next), [next]);
   const started = stagesOf(level).some((s) => save.best[s.id]);
@@ -419,10 +423,13 @@ function Lobby({
         <Link href="/games" className={styles.roundButton} aria-label="ミニゲームにもどる">
           <Icon name="back" />
         </Link>
-        <span className={styles.total} aria-label={`${hard ? "むずかしいの" : ""}花丸 ${total}こ。ぜんぶで${MAX_HANAMARU}こ`}>
+        <span className={styles.total} aria-label={`${hard ? "むずかしいの" : ""}花丸 ${total}こ。ぜんぶで${MAX_HANAMARU}こ。1打ゴールの旗 ${flags}本`}>
           <Hanamaru on />
           <b>{ready ? total : "–"}</b>
           <small>／{MAX_HANAMARU}</small>
+          <GoalFlag level={1} />
+          <b>{ready ? flags : "–"}</b>
+          <small>／{stagesOf(level).length}</small>
         </span>
         <button type="button" className={styles.textButton} onClick={() => onSheet("howto")}>
           あそびかた
@@ -477,6 +484,7 @@ function Lobby({
             {todayBest ? (
               <>
                 <HanamaruRow count={hanamaruOf(todayBest, todayBest.par)} />
+                {flagOf(todayBest) ? <GoalFlag level={flagOf(todayBest)} /> : null}
                 {`${formatPoints(pointsOf(todayBest, todayBest.rate))}点`}
               </>
             ) : (
@@ -519,9 +527,11 @@ function Lobby({
                 <ol className={styles.stages}>
                   {stages.map((s, i) => {
                     const best = save.best[s.id];
+                    const flag = flagOf(best);
                     return (
                       <li key={s.id}>
-                        <button type="button" disabled={!ready} onClick={() => onOpen({ kind: "stage", id: s.id }, null)} data-next={s.id === next.id ? "yes" : ""} aria-label={`${chapter.name} ${i + 1}、${s.name}、難しさ${s.rate}倍${best ? `。ベスト${pointsOf(best, s.rate)}点` : "。まだクリアしていません"}`}>
+                        <button type="button" disabled={!ready} onClick={() => onOpen({ kind: "stage", id: s.id }, null)} data-next={s.id === next.id ? "yes" : ""} aria-label={`${chapter.name} ${i + 1}、${s.name}、難しさ${s.rate}倍${best ? `。ベスト${pointsOf(best, s.rate)}点、花丸${flowersOf(save, s)}つ${flag === 2 ? "、一筆書きの金の旗" : flag ? "、1打ゴールの旗" : ""}` : "。まだクリアしていません"}`}>
+                          <GoalFlag level={flag} />
                           <b>{i + 1}</b>
                           <HanamaruRow count={flowersOf(save, s)} label={false} />
                           <small data-best={best ? "yes" : ""}>{best ? formatPoints(pointsOf(best, s.rate)) : `点${formatRate(s.rate)}`}</small>

@@ -10,7 +10,7 @@
  * 金平糖1つと1打を同じ 100 点にしてあるので、飛行のほかの点は手数だけで決まる
  * （解析・パー・ヒントが、点数とくいちがわない）。どちらかだけ変えないこと。
  * 同じ時間飛んだなら、一筆書きがいちばん高い。でも、うんと長く飛べば、一筆書きより高い点にもなる
- * （そのときも、一筆書きで取った花丸3つは消えない。progress.ts の aced）。
+ * （そのときも、一筆書きで取った金の旗は消えない。progress.ts の flag）。
  */
 import { STAR_COUNT } from "./config";
 import type { Level } from "./types";
@@ -38,12 +38,13 @@ export function pointsOf({ score, air }: Outcome, rate: number): number {
 }
 
 /**
- * 「目標」に入れておく飛行の時間（1.5秒）。手がぶれるボットが、飛行の点ができる前と同じくらいの割合で
- * 目標に届くところに決めた（0 だと、金平糖なしでまっすぐ入れるだけで届いてしまう銀河がある）
+ * 花丸2つ・3つの点に入れておく飛行の時間（1.5秒・4.5秒）。
+ * 2つは、手がぶれるボットが、飛行の点ができる前と同じくらいの割合で届くところ（0 だと、金平糖なしでまっすぐ入れるだけで
+ * 届いてしまう銀河がある）。3つは、どの銀河でも、2打以上かけて届くところ（ユーザー指定。verify で確かめる）
  */
-export const TARGET_AIR = 15;
-/** 「目標」の点：手数がパーで、飛行が 1.5秒のときの点 */
-export const targetOf = (par: number, rate: number): number => pointsOf({ score: par, air: TARGET_AIR }, rate);
+const TARGET_AIR = { 2: 15, 3: 45 };
+/** 花丸が2つ・3つになる点：手数がパーで、飛行が 1.5秒・4.5秒のときの点。1打で入れなくてもいい */
+export const targetOf = (par: number, rate: number, flowers: 2 | 3): number => pointsOf({ score: par, air: TARGET_AIR[flowers] }, rate);
 
 /**
  * コースの難しさ。手が少しぶれる人が「一筆書き・2打ぶん以内・3打ぶん以内」で決められる見込み（solver.ts）が、低いほど大きい。

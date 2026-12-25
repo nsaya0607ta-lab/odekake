@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
-import type { BallId } from "@/lib/games/galaxy-golf/progress";
+import type { BallId, Flag } from "@/lib/games/galaxy-golf/progress";
 import { drawBall } from "./ball-art";
 import styles from "./galaxy-golf.module.css";
 
@@ -22,6 +22,17 @@ export function HanamaruRow({ count, label = true }: { count: number; label?: bo
         <Hanamaru key={i} on={i < count} />
       ))}
     </span>
+  );
+}
+
+/** 1打ゴールの旗。一筆書きなら、金平糖のついた金の旗 */
+export function GoalFlag({ level, className }: { level: Flag; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={`${styles.goalFlag} ${className ?? ""}`} data-level={level} aria-hidden="true">
+      <path d="M6 3.500c4-1.800 8 1.800 13 0v9.500c-5 1.800-9-1.800-13 0Z" />
+      {level === 2 ? <circle cx="12.500" cy="8.300" r="1.900" /> : null}
+      <path d="M6 2.500v19" />
+    </svg>
   );
 }
 
