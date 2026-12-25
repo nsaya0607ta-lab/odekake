@@ -118,6 +118,22 @@ function choicesOf(course) {
   return { straight: sure(G.isStraight, 20), long: sure((f) => f.end === "goal" && f.time >= LONG, 30) };
 }
 
+/** 2打で花丸3つに届く道の、見込みの下限（1打めの着地と、2打めのそれぞれ） */
+const MIN_SLOW = 0.3;
+/** 手がぶれても3割は着地できるところから、花丸3つに届くゴールの見込み。いちばんいい道で */
+function slowThree(w, tee, first, par) {
+  let best = 0;
+  for (const spot of S.landingSpots(first, 40)) {
+    const near = (f) => f.end === "rest" && f.lie.body === spot.lie.body && f.lie.nx * spot.lie.nx + f.lie.ny * spot.lie.ny > 0.88;
+    if (S.sureness(w, tee, spot.shot, near) < MIN_SLOW) continue;
+    const { lie, stars } = P.fly(w, tee, spot.shot);
+    const ok = (f) => f.end === "goal" && PT.pointsOf({ score: 2 + S.missing(stars | f.stars), air: PT.airOf(f.time) }, 1) >= PT.targetOf(par, 1, 3);
+    best = Math.max(best, S.runNow(S.surest(w, lie, S.runNow(S.scan(w, lie, 20, 10, stars)), ok, 12, stars))?.sure ?? 0);
+    if (best >= 0.4) break;
+  }
+  return Number(best.toFixed(2));
+}
+
 /* ---------- ステージさがし ---------- */
 
 if (cmd === "search") {
@@ -189,6 +205,9 @@ function verifyStage(i) {
     const adv = S.runNow(S.advise(w, spot.lie, 0));
     if (!adv || adv.cost >= 99) bad.push(`${C.BODIES[course.bodies[spot.lie.body].k].name}（${spot.lie.nx.toFixed(2)},${spot.lie.ny.toFixed(2)}）から先が見つからない`);
   }
+  // 花丸3つに、1打で入れなくても届くか（着地してから、もう1打。手が少しぶれても届く見込みが、いちばんいい道で）
+  const slow = slowThree(w, tee, first, course.par);
+  if (slow < MIN_SLOW) bad.push(`2打で花丸3つに届く道が、ほとんどない（${slow}）`);
   // 遊びの選びがい：まっすぐ打つだけでは決まりにくく、長く飛んで着く道もある（はじめの2つは、練習なのでまっすぐでもよい）
   const ways = choicesOf(course);
   if (!["mikan-1", "mikan-2"].includes(stage.id) && ways.straight > MAX_STRAIGHT) bad.push(`星を使わずに、まっすぐ入ってしまう（${ways.straight}）`);
@@ -229,10 +248,18 @@ async function verifyCodes() {
   if (save.best[all[1].id].score !== 2) bad.push("わるい記録で、ベストが上書きされる");
   save = R.recordStage(save, all[1].id, { score: 3, air: 70, shots: [all[1].ace] });
   if (save.best[all[1].id].air !== 70) bad.push("点の高い記録で、ベストが上書きされない");
-  // 何秒飛んでも、点も記録もその分ふえる。長く飛んだ記録が一筆書きの点をこえても、花丸3つは消えない
-  save = R.recordStage(save, all[0].id, { score: 2, air: 1234, shots: [all[0].ace] });
-  if (save.best[all[0].id].air !== 1234 || R.flowersOf(save, all[0]) !== 3 || R.nextStageId(save, "normal") === all[0].id) bad.push("長く飛んだ記録で、一筆書きの花丸が消える");
-  if (R.flowersOf(R.recordStage(R.recordStage(R.emptySave(), "mikan-1", { score: 3, air: 900, shots: [] }), "mikan-1", { score: 1, air: 20, shots: [] }), all[0]) !== 3) bad.push("点の低い一筆書きの花丸がつかない");
+  // 何秒飛んでも、点も記録もその分ふえる。長く飛んだ記録が一筆書きの点をこえても、花丸も旗も消えない
+  save = R.recordStage(save, all[0].id, { score: 2, air: 1234, shots: [shot(), shot()] });
+  if (save.best[all[0].id].air !== 1234 || R.flowersOf(save, all[0]) !== 3 || R.flagOf(save.best[all[0].id]) !== 2 || R.nextStageId(save, "normal") === all[0].id) bad.push("長く飛んだ記録で、一筆書きの花丸か旗が消える");
+  // 旗：1打で着けば1、一筆書きなら2。点で負けた回の旗もつき、低いほうへはもどらない。ヒントを見ても、1打は1打
+  const flags = (...recs) => R.flagOf(recs.reduce((s, r) => R.recordStage(s, "mikan-1", r), R.emptySave()).best["mikan-1"]);
+  const [ace, one, slow] = [{ score: 1, air: 20, shots: [shot()] }, { score: 4, air: 20, shots: [shot()] }, { score: 3, air: 900, shots: [shot(), shot()] }];
+  if (flags(slow) !== 0 || flags(one) !== 1 || flags(ace) !== 2 || flags(slow, one) !== 1 || flags(one, slow) !== 1 || flags(slow, ace) !== 2 || flags(ace, slow, one) !== 2 || flags(one, slow, ace) !== 2) bad.push("1打ゴールの旗がおかしい");
+  if (R.flagOf(R.parseSave('{"v":2,"best":{"mikan-1":{"s":3,"k":"00000000","f":900,"a":1}}}').best["mikan-1"]) !== 2) bad.push("旗ができる前の、一筆書きのしるしが読めない");
+  // 花丸は点だけで決まる。一筆書きなら、かならず3つ。1打で入れても、まっすぐ短く飛んだだけでは3つにならない
+  for (let par = 2; par <= 4; par += 1) {
+    if (R.hanamaruOf({ score: 1, air: 0 }, par) !== 3 || R.hanamaruOf({ score: par, air: 45 }, par) !== 3 || R.hanamaruOf({ score: par, air: 43 }, par) !== 2 || R.hanamaruOf({ score: par, air: 13 }, par) !== 1 || R.hanamaruOf({ score: 4, air: 30 }, par) === 3) bad.push(`花丸の数がおかしい（パー${par}）`);
+  }
   for (const level of ["normal", "hard"]) save = R.recordNumber(R.recordDaily(save, "2026-12-24", { score: 2, air: 34, shots: [shot(), shot()], par: 3, rate: 2.4 }, level), 42, { score: 3, air: 0, shots: [shot()], par: 2, rate: 1.7 }, level);
   save = { ...save, kept: { "mikan-1": 3, "hume-2": 1 }, days: ["2026-12-22", "2026-12-23"], ball: "bidama", level: "hard", seen: ["howto"], strokes: 12 };
   if (JSON.stringify(R.parseSave(R.stringifySave(save))) !== JSON.stringify(save)) bad.push("記録が元にもどらない");
@@ -268,7 +295,7 @@ async function verifyCodes() {
     if (now !== Math.floor(air / 2) * 10 || PT.airPoints(air + 2) !== now + 10) bad.push(`飛行の点がおかしい（${air / 10}秒：${now}点）`);
     for (const s of all) if (PT.pointsOf({ score: 3, air }, s.rate) !== Math.round(PT.pointsOf({ score: 3, air: 0 }, s.rate) + now * s.rate)) bad.push(`${s.id} の飛行の点が、内わけと合わない（${air / 10}秒）`);
   }
-  for (const s of all) if (PT.pointsOf({ score: 4, air: 20 }, 1) >= PT.targetOf(Math.min(3, s.course.par), 1)) bad.push(`${s.id} の目標が、まっすぐ2秒で届いてしまう`);
+  for (const s of all) if (PT.pointsOf({ score: 4, air: 20 }, 1) >= PT.targetOf(Math.min(3, s.course.par), 1, 2)) bad.push(`${s.id} の花丸2つが、まっすぐ2秒で届いてしまう`);
   for (const air of [0, 100, 1000, 6000]) if (PT.pointsOf({ score: 2, air }, 1) >= PT.pointsOf({ score: 1, air }, 1)) bad.push("同じ時間飛んだのに、一筆書きのほうが低い");
   const top = (level) => T.stagesOf(level).map((s) => s.rate);
   if (Math.min(...top("hard")) <= Math.max(...top("normal"))) bad.push("むずかしいの難しさが、ふつうより小さいステージがある");
@@ -354,15 +381,17 @@ if (cmd === "human") {
       const rng = M.createRng(EVERY.indexOf(stage) * 1000 + 7);
       const runs = Array.from({ length: n }, () => playHuman(stage, who, rng, cache));
       const rate = (ok) => Math.round((runs.filter(ok).length / n) * 100);
-      return { label, avg: runs.reduce((s, r) => s + r.score, 0) / n, pts: runs.reduce((s, r) => s + PT.pointsOf(r, stage.rate), 0) / n, air: runs.reduce((s, r) => s + r.air, 0) / n / 10, one: rate((r) => r.score === 1), par: rate((r) => R.hanamaruOf(r, stage.course.par) >= 2) };
+      return { label, avg: runs.reduce((s, r) => s + r.score, 0) / n, pts: runs.reduce((s, r) => s + PT.pointsOf(r, stage.rate), 0) / n, air: runs.reduce((s, r) => s + r.air, 0) / n / 10, one: rate((r) => r.score === 1), flag: rate((r) => r.strokes === 1), two: rate((r) => R.hanamaruOf(r, stage.course.par) >= 2), three: rate((r) => R.hanamaruOf(r, stage.course.par) === 3), slow: rate((r) => r.strokes > 1 && R.hanamaruOf(r, stage.course.par) === 3) };
     });
   });
-  console.log(`手数（打った数＋とりのこし）と点数の平均・${n}人ずつ　＊は一筆書きを出した人のわりあい`);
-  rows.forEach((cols, i) => console.log(`${label(i).padEnd(20, "　")} P${STAGES[i].course.par} 筆${STAGES[i].aceSure.toFixed(2)} ×${STAGES[i].rate.toFixed(1)} | ${cols.map((c) => `${c.label} ${c.avg.toFixed(2)} ${Math.round(c.pts)}点 飛行${c.air.toFixed(1)}秒 ＊${c.one}% 目標${c.par}%`).join(" | ")}`));
+  console.log(`手数（打った数＋とりのこし）と点数の平均・${n}人ずつ　花丸は「2つ以上・3つ（かっこの中は、2打以上かけて3つ）」、旗は「1打ゴール（かっこの中は一筆書き）」のわりあい`);
+  rows.forEach((cols, i) => console.log(`${label(i).padEnd(20, "　")} P${STAGES[i].course.par} 筆${STAGES[i].aceSure.toFixed(2)} ×${STAGES[i].rate.toFixed(1)} | ${cols.map((c) => `${c.label} ${c.avg.toFixed(2)} ${Math.round(c.pts)}点 飛行${c.air.toFixed(1)}秒 花丸${c.two}・${c.three}（${c.slow}）% 旗${c.flag}（${c.one}）%`).join(" | ")}`));
   for (const level of LEVELS) {
     const mine = rows.filter((_, i) => T.levelOf(STAGES[i].id) === level);
     if (!mine.length) continue;
     console.log(level === "hard" ? "むずかしい" : "ふつう", "の平均：", Object.keys(PEOPLE).map((who, k) => `${who} ${(mine.reduce((s, r) => s + r[k].avg, 0) / mine.length).toFixed(2)}（${Math.round(mine.reduce((s, r) => s + r[k].pts, 0) / mine.length)}点）`).join(" / "));
+    const mean = (k, key) => Math.round(mine.reduce((s, r) => s + r[k][key], 0) / mine.length);
+    console.log("  花丸2つ以上・3つ（うち2打以上）・1打ゴールの旗（うち一筆書き）：", Object.keys(PEOPLE).map((who, k) => `${who} ${mean(k, "two")}・${mean(k, "three")}（${mean(k, "slow")}）・${mean(k, "flag")}（${mean(k, "one")}）%`).join(" / "));
   }
 }
 

@@ -6,7 +6,7 @@ import { encodeChallenge, MAX_CODE_SHOTS, type CourseRef } from "@/lib/games/gal
 import { BODIES, GUIDE_SECONDS_EASY, GUIDE_SECONDS_HARD, STAR_COUNT, type BodyKind } from "@/lib/games/galaxy-golf/config";
 import { createWorld } from "@/lib/games/galaxy-golf/physics";
 import { ACE_BONUS, AIR_POINTS, airPoints, formatAir, formatPoints, formatRate, GOAL_POINTS, KONPEITO_POINTS, LEAST_POINTS, pointsOf, STROKE_COST, targetOf } from "@/lib/games/galaxy-golf/points";
-import { hanamaruOf, type BallId, type BestRecord } from "@/lib/games/galaxy-golf/progress";
+import { flagOf, hanamaruOf, type BallId, type BestRecord } from "@/lib/games/galaxy-golf/progress";
 import { advise, countBits, missing, playShots, runSliced } from "@/lib/games/galaxy-golf/solver";
 import type { Course, Level, Shot } from "@/lib/games/galaxy-golf/types";
 import { getBgmVolume, getTapVolume, setBgmVolume, setTapVolume } from "@/lib/sound-settings";
@@ -15,7 +15,7 @@ import { drawBadges, STAR_COLORS, type BadgeKind } from "./gl";
 import styles from "./galaxy-golf.module.css";
 import { GalaxyScene, type DogPose, type RunState } from "./scene";
 import { ShotMap } from "./shot-map";
-import { Hanamaru, Icon, Sheet } from "./ui";
+import { GoalFlag, Hanamaru, Icon, Sheet } from "./ui";
 
 export type PlayCourse = {
   ref: CourseRef;
@@ -93,12 +93,12 @@ export function HowToPlay() {
       <li>
         <b>点は、高いほどいい</b>
         <span>
-          いぬの星に着くと{GOAL_POINTS}点。金平糖は1つ＋{KONPEITO_POINTS}点。何回打ってもいいけれど、2打めからは1打ごとに−{STROKE_COST}点。それでも、着けばかならず{LEAST_POINTS}点はもらえる。
+          いぬの星に着くと{GOAL_POINTS}点。金平糖は1つ＋{KONPEITO_POINTS}点。何回打ってもいいけれど、2打めからは1打ごとに−{STROKE_COST}点。それでも、着けばかならず{LEAST_POINTS}点はもらえる。点が高いと、花丸が2つ・3つにふえる。
         </span>
       </li>
       <li>
-        <b>めざすは「一筆書き」</b>
-        <span>1打で金平糖をぜんぶ取って着くと、さらに＋{ACE_BONUS}点。どの銀河にも、かならず一筆書きの打ち方がある。</span>
+        <b>1打で入れると、旗がつく</b>
+        <span>花丸とは別の「1打ゴール」の旗。その1打で金平糖もぜんぶ取れば「一筆書き」で、金の旗と＋{ACE_BONUS}点。どの銀河にも、かならず一筆書きの打ち方がある。</span>
       </li>
       <li>
         <b>長く飛んで着くほど、点がふえる</b>
@@ -236,7 +236,9 @@ export function GalaxyPlay({
   const airing = flying || run.done;
   const nowScore = strokes + (airing ? 0 : 1) + missing(run.got);
   const now = pointsOf({ score: nowScore, air: airing ? run.air : 0 }, rate);
-  const goalLine = targetOf(par, rate);
+  // つぎにねらう花丸の点。2つ取ってあるか、飛んでいるあいだに2つの点をこえたら、3つの点
+  const aimFlowers = hanamaruOf(best, par) >= 2 || (airing && now >= targetOf(par, rate, 2)) ? 3 : 2;
+  const goalLine = targetOf(par, rate, aimFlowers);
 
   // 遊ぶ画面そのもの
   useEffect(() => {
@@ -322,6 +324,7 @@ export function GalaxyPlay({
 
   // 結果が出たら、花丸を順に押す・相手の軌道を出す
   const stamps = result ? hanamaruOf(result, par) : 0;
+  const flag = result ? flagOf({ score: result.score, air: result.air, shots: result.shots }) : 0;
   useEffect(() => {
     if (!result) return;
     const timers = Array.from({ length: stamps }, (_, i) => window.setTimeout(() => audioRef.current?.stamp(i), 260 + i * 260));
@@ -462,7 +465,7 @@ export function GalaxyPlay({
           </button>
         </div>
         {mapOpen || result ? null : (
-          <div className={styles.score} role="status" aria-live={flying ? "off" : "polite"} aria-label={`打った数${strokes}、取った金平糖${countBits(run.got)}、${airing ? `飛行${formatAir(run.air)}、いま着くと` : "この1打で着くと"}${now}点、目標${goalLine}点`}>
+          <div className={styles.score} role="status" aria-live={flying ? "off" : "polite"} aria-label={`打った数${strokes}、取った金平糖${countBits(run.got)}、${airing ? `飛行${formatAir(run.air)}、いま着くと` : "この1打で着くと"}${now}点、花丸${aimFlowers}つは${goalLine}点`}>
             <span className={styles.scorePart}>
               <small>打った数</small>
               <b>{strokes}</b>
@@ -483,7 +486,9 @@ export function GalaxyPlay({
               </b>
             </span>
             <span className={styles.par}>
-              <span>目標 {formatPoints(goalLine)}</span>
+              <span data-done={airing && now >= goalLine ? "yes" : ""}>
+                花丸{aimFlowers}つ {formatPoints(goalLine)}
+              </span>
               {best !== undefined ? <em>ベスト {formatPoints(pointsOf(best, rate))}</em> : null}
             </span>
           </div>
@@ -533,8 +538,8 @@ export function GalaxyPlay({
                 ))}
               </div>
               <div className={styles.resultScore}>
-                <strong>{stamps === 3 ? "一筆書き！" : stamps === 2 ? "目標クリア！" : "クリア！"}</strong>
-                <span>{stamps >= 2 ? `${result.strokes}打で到着` : `目標は${formatPoints(goalLine)}点`}</span>
+                <strong>{flag === 2 ? "一筆書き！" : stamps >= 2 ? `花丸${stamps}つ！` : "クリア！"}</strong>
+                <span>{stamps === 3 ? `${result.strokes}打で到着` : `花丸${stamps + 1}つまで、あと${formatPoints(targetOf(par, rate, stamps === 2 ? 3 : 2) - points)}点`}</span>
               </div>
               <div className={styles.resultNumber}>
                 <b>
@@ -544,6 +549,13 @@ export function GalaxyPlay({
                 {result.isBest && best !== undefined ? <em>ベスト！</em> : null}
               </div>
             </div>
+            {flag ? (
+              <p className={styles.flagLine} data-level={flag}>
+                <GoalFlag level={flag} />
+                {flag === 2 ? "金の旗" : "1打ゴール！"}
+                <span>{flag === 2 ? "1打で、金平糖もぜんぶ" : "金平糖もぜんぶ取れば、金の旗"}</span>
+              </p>
+            ) : null}
             <PointsBreakdown strokes={result.strokes} hints={result.hints} konpeito={countBits(result.got)} air={result.air} rate={rate} />
             {rivalPoints !== null ? (
               <p className={styles.versus} data-win={points > rivalPoints ? "win" : points === rivalPoints ? "even" : "lose"}>

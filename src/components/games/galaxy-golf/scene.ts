@@ -9,7 +9,7 @@ import { ANGLE_STEPS, BALL_R, DT, FIELD, GUIDE_SECONDS, POWER_STEPS, STAR_COUNT 
 import { canShoot, createWorld, fly, liePoint, setClock, teeLie, type World } from "@/lib/games/galaxy-golf/physics";
 import { airOf } from "@/lib/games/galaxy-golf/points";
 import type { BallId } from "@/lib/games/galaxy-golf/progress";
-import { BALLS, hanamaruOf } from "@/lib/games/galaxy-golf/progress";
+import { BALLS, flagOf, hanamaruOf, type Flag, type Flowers } from "@/lib/games/galaxy-golf/progress";
 import { countBits, missing, wrapAngle } from "@/lib/games/galaxy-golf/solver";
 import type { Course, FlightEnd, FlightTrace, Lie, Shot } from "@/lib/games/galaxy-golf/types";
 import type { GalaxyAudio } from "./audio";
@@ -598,7 +598,7 @@ export class GalaxyScene {
     this.hold = false;
     audio?.hush();
     if (p.watch) {
-      if (trace.end === "goal") this.celebrate(trace, 1, true);
+      if (trace.end === "goal") this.celebrate(trace, 1, 0, true);
       this.pause = trace.end === "goal" ? 1.3 : 0.6;
       this.after = () => {
         this.afterWatch();
@@ -613,7 +613,8 @@ export class GalaxyScene {
       this.finished = true;
       this.air = airOf(trace.time);
       this.hint = null;
-      this.celebrate(trace, hanamaruOf({ score: this.shots.length + this.hints + missing(this.got), air: this.air }, this.o.course.par) || 1, false);
+      const rec = { score: this.shots.length + this.hints + missing(this.got), air: this.air, shots: this.shots };
+      this.celebrate(trace, hanamaruOf(rec, this.o.course.par), flagOf(rec), false);
       this.o.onState?.(this.state, false);
       this.pause = 1.45;
       this.after = () => this.o.onGoal?.(this.state);
@@ -645,7 +646,8 @@ export class GalaxyScene {
     }
   }
 
-  private celebrate(trace: FlightTrace, level: 1 | 2 | 3, quiet: boolean): void {
+  private celebrate(trace: FlightTrace, flowers: Flowers, flag: Flag, quiet: boolean): void {
+    const level = flowers || 1;
     this.dog.caught = true;
     this.dog.pose = "cheer";
     this.dog.until = this.time + 60;
@@ -656,10 +658,9 @@ export class GalaxyScene {
     const n = this.calm ? 12 : quiet ? 20 : 26 + level * 18;
     for (let i = 0; i < n; i += 1) this.burst(trace.x, trace.y, 1, colors[i % colors.length]!, 90 + level * 45, i % 3 === 0 ? "star" : "paper");
     this.ring(trace.x, trace.y, "#fff3c4", 70);
-    if (!quiet && level === 3) {
-      this.ring(trace.x, trace.y, "#ffe07a", 120);
-      this.say("一筆書き！", trace.x, trace.y - 62, "#ffe07a", true);
-    } else if (!quiet) this.say("キャッチ！", trace.x, trace.y - 60, "#fff3c4", true);
+    if (quiet) return;
+    if (level === 3 || flag) this.ring(trace.x, trace.y, "#ffe07a", 120);
+    this.say(flag === 2 ? "一筆書き！" : flag ? "1打ゴール！" : "キャッチ！", trace.x, trace.y - 62, flag ? "#ffe07a" : "#fff3c4", true);
   }
 
   private updateDog(dt: number): void {
