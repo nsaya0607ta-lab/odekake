@@ -311,6 +311,23 @@
   line-height: 1.6;
 }
 
+.notice {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: #fff3cf;
+  color: #4a3714;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.7;
+}
+
+.notice b {
+  display: block;
+  font-size: 15px;
+  font-weight: 900;
+}
+
 .hero {
   position: relative;
   display: block;

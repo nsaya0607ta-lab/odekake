@@ -79,13 +79,14 @@ async function eachStage(count, job) {
 
 /* ---------- 絵の一覧（SVG） ---------- */
 
+const F = C.FIELD;
 const COLORS = { mikan: "#ff9d3c", suika: "#3f9b4b", daifuku: "#f6e9ea", temari: "#e2527a", dango: "#fff3c4", ume: "#c22b3e", mame: "#000", home: "#8fd16a" };
 
 function drawCourse(course, ace, label) {
   const w = P.createWorld(course);
   const tr = P.fly(w, P.teeLie(course), ace, 0, true);
   P.setClock(w, 0);
-  let s = `<svg width="240" height="400" viewBox="-20 -30 400 640" style="background:#171c3c;margin:3px"><rect width="360" height="560" fill="none" stroke="#fff3"/>`;
+  let s = `<svg width="240" height="${Math.round((240 * (F.h + 80)) / (F.w + 40))}" viewBox="-20 -30 ${F.w + 40} ${F.h + 80}" style="background:#171c3c;margin:3px"><rect width="${F.w}" height="${F.h}" fill="none" stroke="#fff3"/>`;
   for (const c of course.clouds) s += `<circle cx="${c.x}" cy="${c.y}" r="${c.r}" fill="#ffc6e0" opacity=".45"/>`;
   course.bodies.forEach((b, i) => {
     if (b.orbit) s += `<circle cx="${b.x}" cy="${b.y}" r="${b.orbit.r}" fill="none" stroke="#fff5" stroke-dasharray="4 5"/>`;
@@ -96,10 +97,26 @@ function drawCourse(course, ace, label) {
   for (let i = 0; i < tr.n; i += 3) d += (i && Math.hypot(tr.xs[i] - tr.xs[i - 3], tr.ys[i] - tr.ys[i - 3]) < 40 ? "L" : "M") + tr.xs[i].toFixed(1) + " " + tr.ys[i].toFixed(1);
   s += `<path d="${d}" fill="none" stroke="#fff" stroke-width="3"/>`;
   for (const q of course.stars) s += `<text x="${q.x - 11}" y="${q.y + 9}" font-size="26" fill="#ffe66b">★</text>`;
-  return `${s}<text x="4" y="596" font-size="21" fill="#fff">${label}</text></svg>`;
+  return `${s}<text x="0" y="${F.h + 34}" font-size="23" fill="#fff">${label}</text></svg>`;
 }
 
 const page = (body) => `<!doctype html><meta charset="utf-8"><body style="margin:4px;background:#333">${body}`;
+
+/* ---------- 遊びの選びがい ---------- */
+
+/** 長く飛んでから着く道とみなす秒数と、その道の見込みの下限 */
+const LONG = 7;
+const MIN_LONG = 0.2;
+/** 星を使わずにまっすぐ入る見込みの上限 */
+const MAX_STRAIGHT = 0.85;
+/** 星を使わずにまっすぐ入る見込み（低いほど、星を使う道をさがすことになる）と、長く飛んで着く道の見込み */
+function choicesOf(course) {
+  const w = P.createWorld(course);
+  const tee = P.teeLie(course);
+  const first = S.runNow(S.scan(w, tee, 10, 5));
+  const sure = (ok, tries) => Number((S.runNow(S.surest(w, tee, first, ok, tries))?.sure ?? 0).toFixed(3));
+  return { straight: sure(G.isStraight, 20), long: sure((f) => f.end === "goal" && f.time >= LONG, 30) };
+}
 
 /* ---------- ステージさがし ---------- */
 
@@ -116,8 +133,9 @@ if (cmd === "search") {
     const seed = M.hashSeed(`${args[0]}:${args[1]}:${from + i}`);
     const m = S.runNow(G.makeCourse(seed, recipe, { fine: true, maxTries: 3000 }));
     if (!m) continue;
-    html += drawCourse(m.course, m.ace, `#${from + i} P${m.course.par} 開${(m.openness * 100).toFixed(1)} 直${m.directSure.toFixed(2)} 筆${m.aceSure.toFixed(2)}`);
-    console.log(JSON.stringify({ id: `${args[0]}:${args[1]}:${from + i}`, ace: m.ace, sure: Number(m.aceSure.toFixed(3)), rate: PT.rateOf(hard ? "hard" : "normal", { ...m, aceSure: Number(m.aceSure.toFixed(3)) }), course: m.course }));
+    const ways = choicesOf(m.course);
+    html += drawCourse(m.course, m.ace, `#${from + i} P${m.course.par} 直${ways.straight.toFixed(2)} 長${ways.long.toFixed(2)} 筆${m.aceSure.toFixed(2)} ${m.aceFlight.time.toFixed(1)}秒`);
+    console.log(JSON.stringify({ id: `${args[0]}:${args[1]}:${from + i}`, ace: m.ace, sure: Number(m.aceSure.toFixed(3)), rate: PT.rateOf(hard ? "hard" : "normal", { ...m, aceSure: Number(m.aceSure.toFixed(3)) }), ...ways, time: Number(m.aceFlight.time.toFixed(1)), bend: Number(m.aceFlight.bend.toFixed(1)), course: m.course }));
   }
   writeFileSync(out, page(html));
   process.exit(0);
@@ -166,6 +184,12 @@ function verifyStage(i) {
     const adv = S.runNow(S.advise(w, spot.lie, 0));
     if (!adv || adv.cost >= 99) bad.push(`${C.BODIES[course.bodies[spot.lie.body].k].name}（${spot.lie.nx.toFixed(2)},${spot.lie.ny.toFixed(2)}）から先が見つからない`);
   }
+  // 遊びの選びがい：まっすぐ打つだけでは決まりにくく、長く飛んで着く道もある（はじめの2つは、練習なのでまっすぐでもよい）
+  const ways = choicesOf(course);
+  if (!["mikan-1", "mikan-2"].includes(stage.id) && ways.straight > MAX_STRAIGHT) bad.push(`星を使わずに、まっすぐ入ってしまう（${ways.straight}）`);
+  if (ways.long < MIN_LONG) bad.push(`${LONG}秒より長く飛んで着く道が、ほとんどない（${ways.long}）`);
+  if (course.bodies.length > 12) bad.push("星が多すぎて、画面に描ききれない");
+  for (const b of course.bodies) if (b.k !== "suika" && (b.x < b.r || b.x > F.w - b.r || b.y < b.r || b.y > F.h - b.r)) bad.push(`${C.BODIES[b.k].name}が、画面からはみ出している`);
   const grade = S.runNow(S.parOf(course, true));
   if (grade.par !== course.par) bad.push(`パーが ${course.par}、計算では ${grade.par}`);
   const rate = PT.rateOf(T.levelOf(stage.id), { aceSure: stage.aceSure, sure2: grade.sure2, sure3: grade.sure3 });
@@ -186,9 +210,14 @@ async function verifyCodes() {
     const back = K.decodeChallenge(K.encodeChallenge(ref, shots));
     if (JSON.stringify(back) !== JSON.stringify({ ref, shots })) bad.push(`挑戦状が元にもどらない ${JSON.stringify(ref)} ${n}打`);
   }
-  for (const text of ["", "s", "s.mikan-1", "s.mikan-1.", "s.mikan-1.abc", "s.mikan-1.zzzz", "s.MIKAN-1.0000", "d.20261399.0000", "d.20260230.0000", "n.0.0000", "n.1000000.0000", "x.1.0000", "n.1.0000.0", "sh.mikan-1.0000", "h.1.0000", "nh.0.0000", `n.1.${"0000".repeat(13)}`]) {
+  for (const text of ["", "2", "s2", "s2.mikan-1", "s2.mikan-1.", "s2.mikan-1.abc", "s2.mikan-1.zzzz", "s2.MIKAN-1.0000", "d2.20261399.0000", "d2.20260230.0000", "n2.0.0000", "n2.1000000.0000", "x2.1.0000", "n2.1.0000.0", "sh2.mikan-1.0000", "h2.1.0000", "nh2.0.0000", `n2.1.${"0000".repeat(13)}`]) {
     if (K.decodeChallenge(text) !== null) bad.push(`こわれた挑戦状を読んでしまう：${text}`);
   }
+  // ひろくなる前の挑戦状は、読まない（別の銀河の打ち方なので）。でも「前のもの」とはわかる
+  for (const text of ["s.mikan-1.0000", "s.hmikan-1.00000000", "d.20261224.0000", "dh.20261224.0000", "n.7.0000", "nh.7.0000"]) {
+    if (K.decodeChallenge(text) !== null || !K.isOldChallenge(text)) bad.push(`前の挑戦状のあつかいがおかしい：${text}`);
+  }
+  if (K.isOldChallenge("s2.mikan-1.0000") || K.isOldChallenge("s.mikan-1.abc")) bad.push("前の挑戦状ではないものを、前のものだと思ってしまう");
   let save = R.emptySave();
   all.forEach((s, i) => (save = R.recordStage(save, s.id, { score: 1 + (i % 5), air: (7 * i) % 200, shots: [s.ace] })));
   save = R.recordStage(save, all[1].id, { score: 9, air: 200, shots: [all[1].ace] });
@@ -196,25 +225,22 @@ async function verifyCodes() {
   save = R.recordStage(save, all[1].id, { score: 3, air: 70, shots: [all[1].ace] });
   if (save.best[all[1].id].air !== 70) bad.push("点の高い記録で、ベストが上書きされない");
   for (const level of ["normal", "hard"]) save = R.recordNumber(R.recordDaily(save, "2026-12-24", { score: 2, air: 34, shots: [shot(), shot()], par: 3, rate: 2.4 }, level), 42, { score: 3, air: 0, shots: [shot()], par: 2, rate: 1.7 }, level);
-  save = { ...save, ball: "bidama", level: "hard", seen: ["howto"], strokes: 12 };
+  save = { ...save, kept: { "mikan-1": 3, "hume-2": 1 }, days: ["2026-12-22", "2026-12-23"], ball: "bidama", level: "hard", seen: ["howto"], strokes: 12 };
   if (JSON.stringify(R.parseSave(R.stringifySave(save))) !== JSON.stringify(save)) bad.push("記録が元にもどらない");
-  for (const text of [null, "", "{", "[]", "null", '{"v":2}', '{"v":1,"best":[],"daily":7,"seen":{},"strokes":"9"}', '{"v":1,"best":{"mikan-1":{"s":0,"k":"0000"},"nai-1":{"s":1,"k":"0000"}},"ball":"tsuki"}']) {
-    if (JSON.stringify(R.parseSave(text)) !== JSON.stringify(R.emptySave())) bad.push(`こわれた記録を読んでしまう：${text}`);
+  for (const text of [null, "", "{", "[]", "null", '{"v":3}', '{"v":2,"best":[],"kept":7,"days":{},"daily":7,"seen":{},"strokes":"9"}', '{"v":2,"best":{"mikan-1":{"s":0,"k":"0000"},"nai-1":{"s":1,"k":"0000"}},"kept":{"mikan-1":9,"nai-1":3},"days":[1,"きのう"],"ball":"tsuki"}']) {
+    if (JSON.stringify(R.parseSave(text)) !== JSON.stringify(R.emptySave()) || JSON.stringify(R.parseSave(null, text)) !== JSON.stringify(R.emptySave())) bad.push(`こわれた記録を読んでしまう：${text}`);
   }
-  // 「むずかしい」ができる前の記録も、そのまま読める
-  const old = R.parseSave('{"v":1,"best":{"mikan-1":{"s":1,"k":"0000"}},"daily":{"2026-12-24":{"s":2,"k":"0000","p":3}},"numbers":{"7":{"s":3,"k":"0000","p":2}},"ball":"tennis","seen":["howto"],"strokes":5}');
-  if (old.best["mikan-1"]?.score !== 1 || !old.daily["2026-12-24"] || !old.numbers["7"] || old.daily["2026-12-24"].rate !== undefined || old.level !== "normal" || old.strokes !== 5) bad.push("前の形の記録が読めない");
-  // 飛行の点ができる前の記録は、打ち方から時間を計算しなおす。わからなくても、花丸はへらない
-  for (const s of all) {
-    const code = K.encodeShots([s.ace]);
-    const air = R.parseSave(JSON.stringify({ v: 1, best: { [s.id]: { s: 1, k: code } } })).best[s.id]?.air;
-    if (!air || air !== PT.airOf(P.fly(P.createWorld(s.course), P.teeLie(s.course), s.ace).time)) bad.push(`${s.id} の前の記録に、飛行の時間がつかない（${air}）`);
-  }
-  for (const s of all) for (let n = 1; n <= 9; n += 1) {
-    const back = R.parseSave(JSON.stringify({ v: 1, best: { [s.id]: { s: n, k: "" } } })).best[s.id];
-    if (R.hanamaruOf(back, s.course.par) < (n === 1 ? 3 : n <= s.course.par ? 2 : 1)) bad.push(`${s.id} の前の記録で、花丸がへる（手数${n}）`);
-  }
-  if (old.daily["2026-12-24"]?.air !== PT.TARGET_AIR || old.numbers["7"]?.air !== PT.TARGET_AIR) bad.push("前の形の記録の、飛行の時間がおかしい");
+  // ひろくなる前の記録（v1）：花丸・ボール・ひらいた銀河・れんぞく日数はそのまま。点と番号は引きつがない
+  const before = JSON.stringify({ v: 1, best: { "mikan-1": { s: 1, k: "0000" }, "mikan-2": { s: 2, k: "0000", f: 0 }, "mikan-3": { s: 2, k: "0000" }, "daifuku-2": { s: 3, k: "", f: 15 }, "hume-5": { s: 9, k: "0000", f: 200 }, "nai-1": { s: 1, k: "" } }, daily: { "2026-12-23": { s: 2, k: "0000", p: 3 } }, hardDaily: { "2026-12-24": { s: 2, k: "0000", p: 3, r: 4, f: 9 } }, numbers: { 7: { s: 3, k: "0000", p: 2 } }, ball: "bidama", seen: ["howto"], strokes: 5, level: "hard" });
+  const moved = R.parseSave(null, before);
+  if (JSON.stringify(moved.kept) !== '{"mikan-1":3,"mikan-2":1,"mikan-3":2,"daifuku-2":1,"hume-5":1}') bad.push(`前の花丸の引きつぎがおかしい ${JSON.stringify(moved.kept)}`);
+  if (Object.keys(moved.best).length || Object.keys(moved.numbers).length || moved.strokes !== 5 || moved.level !== "hard" || moved.ball !== "bidama" || moved.seen[0] !== "howto") bad.push("前の記録の引きつぎがおかしい");
+  if (R.hanamaruTotal(moved, "normal") !== 7 || !R.isChapterOpen(moved, 1, "normal") || R.nextStageId(moved, "normal") !== "mikan-1" || R.pointsTotal(moved, "normal") !== 0) bad.push("前の花丸が、花丸の数・ひらく銀河に入っていない");
+  if (R.dailyStreak(moved, "2026-12-25") !== 2) bad.push("れんぞく日数が、ひろくなる前から続かない");
+  if (JSON.stringify(R.parseSave(R.stringifySave(moved), before)) !== JSON.stringify(moved)) bad.push("引きついだ記録が元にもどらない");
+  const again = R.recordStage(moved, "mikan-1", { score: 4, air: 0, shots: [shot()] });
+  if (R.flowersOf(again, all[0]) !== 3 || again.best["mikan-1"].score !== 4) bad.push("新しい銀河で遊ぶと、前の花丸がへる");
+  if (Object.keys(R.parseSave(R.stringifySave(R.emptySave()), before).kept).length) bad.push("新しい記録があるのに、前の記録を読んでしまう");
   if (R.dailyStreak({ ...R.emptySave(), daily: { "2026-12-31": {} }, hardDaily: { "2027-01-01": {} } }, "2027-01-02") !== 2) bad.push("れんぞく日数が年をまたげない");
   // 点数：手数が少ないほど高い（最低点になるまで）。内わけをたすと、ちょうどその点になる
   if (PT.KONPEITO_POINTS !== PT.STROKE_COST) bad.push("金平糖1つと1打の点がちがう（点の順番と、手数の順番がずれる）");

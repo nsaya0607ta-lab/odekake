@@ -109,6 +109,8 @@ export class GalaxyScene {
   private dpr = 1;
   private insets: Insets = { top: 100, bottom: 80 };
   private cam: Camera = { s: 1, ox: 0, oy: 0 };
+  /** 銀河が小さく写る画面で、球・線・文字を大きめに描くためのわりあい（1〜1.35） */
+  private mag = 1;
   private camReady = false;
   private glAt = 0;
   private dogImages = new Map<DogPose, HTMLImageElement>();
@@ -705,6 +707,7 @@ export class GalaxyScene {
     const { top, bottom } = this.insets;
     const room = Math.max(120, this.H - top - bottom);
     const s = Math.min((this.W - 10) / FIELD.w, room / FIELD.h);
+    this.mag = clamp(0.95 / s, 1, 1.35);
     let cx = FIELD.w / 2;
     let cy = FIELD.h / 2;
     let z = 1;
@@ -743,7 +746,7 @@ export class GalaxyScene {
   }
 
   private say(text: string, x: number, y: number, color: string, big: boolean): void {
-    const half = Math.min(FIELD.w / 2, (text.length * (big ? 21 : 14)) / 2 + 8);
+    const half = Math.min(FIELD.w / 2, (text.length * (big ? 21 : 14) * this.mag) / 2 + 8);
     this.floats.push({ text, x: clamp(x, half, FIELD.w - half), y: clamp(y, 24, FIELD.h), t: 0, color, big });
     if (this.floats.length > 5) this.floats.shift();
   }
@@ -795,13 +798,13 @@ export class GalaxyScene {
     c.lineJoin = "round";
     if (this.probeTrace) {
       c.strokeStyle = "rgba(255,255,255,0.9)";
-      c.lineWidth = 2;
+      c.lineWidth = 2 * this.mag;
       this.line(c, this.probeTrace);
       return;
     }
     if (this.play?.watch) {
       c.strokeStyle = "rgba(255,240,180,0.5)";
-      c.lineWidth = 2;
+      c.lineWidth = 2 * this.mag;
       this.line(c, this.play.trace, Math.floor(this.play.t / DT));
       return;
     }
@@ -809,7 +812,7 @@ export class GalaxyScene {
       for (const t of this.rivals) {
         c.setLineDash([2, 7]);
         c.strokeStyle = "rgba(160,205,255,0.95)";
-        c.lineWidth = 2.6;
+        c.lineWidth = 2.6 * this.mag;
         this.line(c, t);
         c.setLineDash([]);
       }
@@ -818,11 +821,11 @@ export class GalaxyScene {
         const good = t.end === "rest" || t.end === "goal";
         c.strokeStyle = good ? trail[0] : "rgba(255,255,255,0.22)";
         c.globalAlpha = good ? 0.28 : 1;
-        c.lineWidth = good ? 7 : 1.4;
+        c.lineWidth = (good ? 7 : 1.4) * this.mag;
         this.line(c, t);
         if (good) {
           c.globalAlpha = 1;
-          c.lineWidth = 2.2;
+          c.lineWidth = 2.2 * this.mag;
           this.line(c, t);
         }
         c.globalAlpha = 1;
@@ -834,7 +837,7 @@ export class GalaxyScene {
     if (prev) {
       c.setLineDash([1, 7]);
       c.strokeStyle = "rgba(255,255,255,0.42)";
-      c.lineWidth = 2;
+      c.lineWidth = 2 * this.mag;
       this.line(c, prev);
       c.setLineDash([]);
     }
@@ -842,7 +845,7 @@ export class GalaxyScene {
       c.setLineDash([7, 6]);
       c.lineDashOffset = -this.time * 26;
       c.strokeStyle = "rgba(255,224,122,0.95)";
-      c.lineWidth = 2.6;
+      c.lineWidth = 2.6 * this.mag;
       this.line(c, this.hint);
       c.setLineDash([]);
       c.lineDashOffset = 0;
@@ -882,7 +885,7 @@ export class GalaxyScene {
         c.globalAlpha = 0.25 + 0.75 * f;
         c.fillStyle = "#ffffff";
         c.beginPath();
-        c.arc(t.xs[i]!, t.ys[i]!, 1.2 + 1.5 * f, 0, Math.PI * 2);
+        c.arc(t.xs[i]!, t.ys[i]!, (1.2 + 1.5 * f) * this.mag, 0, Math.PI * 2);
         c.fill();
       }
       c.globalAlpha = 1;
@@ -892,6 +895,7 @@ export class GalaxyScene {
     c.save();
     c.translate(b.x, b.y);
     c.rotate(a);
+    c.scale(this.mag, this.mag);
     c.strokeStyle = color;
     c.fillStyle = color;
     c.lineWidth = 4;
@@ -943,7 +947,7 @@ export class GalaxyScene {
       const from = Math.floor(f * 0.86 * (n - 2));
       c.globalAlpha = 0.1 + f * 0.2;
       c.strokeStyle = f > 0.5 ? hot : cool;
-      c.lineWidth = 1.6 + f * 8;
+      c.lineWidth = (1.6 + f * 8) * this.mag;
       c.beginPath();
       c.moveTo(this.trail[from]!.x, this.trail[from]!.y);
       for (let i = from + 1; i < n; i += 1) c.lineTo(this.trail[i]!.x, this.trail[i]!.y);
@@ -979,13 +983,13 @@ export class GalaxyScene {
       // ここから打つよ、の光の輪
       const pulse = 0.5 + 0.5 * Math.sin(this.time * 4);
       c.strokeStyle = `rgba(255,255,255,${0.32 + pulse * 0.3})`;
-      c.lineWidth = 1.6;
+      c.lineWidth = 1.6 * this.mag;
       c.beginPath();
-      c.arc(b.x, b.y, 12 + pulse * 3, 0, Math.PI * 2);
+      c.arc(b.x, b.y, (12 + pulse * 3) * this.mag, 0, Math.PI * 2);
       c.stroke();
     }
     const pop = this.ballPop < 1 ? 1 + Math.sin(this.ballPop * Math.PI) * 0.6 : 1;
-    drawBall(c, this.o.ball, b.x, b.y, (BALL_R + 1.6) * (this.play ? 1 : pop), b.spin, this.time);
+    drawBall(c, this.o.ball, b.x, b.y, (BALL_R + 1.6) * this.mag * (this.play ? 1 : pop), b.spin, this.time);
   }
 
   private onHome(c: CanvasRenderingContext2D, a: number, lift: number, body: () => void): void {
@@ -994,6 +998,8 @@ export class GalaxyScene {
     c.save();
     c.translate(this.world.x[i]! + Math.cos(a) * r, this.world.y[i]! + Math.sin(a) * r);
     c.rotate(a + Math.PI / 2);
+    const k = Math.min(1.2, this.mag);
+    c.scale(k, k);
     body();
     c.restore();
   }
@@ -1088,10 +1094,10 @@ export class GalaxyScene {
       const life = f.big ? 1.6 : 1.15;
       const inn = Math.min(1, f.t / 0.14);
       const out = clamp((life - f.t) / 0.35, 0, 1);
-      const size = (f.big ? 21 : 14) * (0.6 + 0.4 * inn + Math.sin(inn * Math.PI) * 0.18);
+      const size = this.mag * (f.big ? 21 : 14) * (0.6 + 0.4 * inn + Math.sin(inn * Math.PI) * 0.18);
       c.globalAlpha = out;
       c.font = `900 ${size}px ${this.font}`;
-      c.lineWidth = f.big ? 5 : 3.6;
+      c.lineWidth = (f.big ? 5 : 3.6) * this.mag;
       c.strokeStyle = "rgba(20,16,46,0.8)";
       c.lineJoin = "round";
       c.strokeText(f.text, f.x, f.y - f.t * 13);

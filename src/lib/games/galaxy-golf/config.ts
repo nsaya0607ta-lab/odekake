@@ -7,7 +7,7 @@
  * を通し、通らなければステージを作りなおす（docs/galaxy-golf.md）。
  */
 
-export const FIELD = { w: 360, h: 560 } as const;
+export const FIELD = { w: 440, h: 680 } as const;
 export const BALL_R = 6;
 
 /** 物理の1歩（秒） */
@@ -68,8 +68,8 @@ export const HOLE_REACH = 5;
 
 export const STAR_COUNT = 3;
 /** 画面の予測線の長さ（秒） */
-export const GUIDE_SECONDS = 0.85;
+export const GUIDE_SECONDS = 1;
 /** はじめの銀河だけは、すこし先まで見える */
-export const GUIDE_SECONDS_EASY = 1.35;
+export const GUIDE_SECONDS_EASY = 1.6;
 /** 「むずかしい」は、半分だけ */
-export const GUIDE_SECONDS_HARD = 0.42;
+export const GUIDE_SECONDS_HARD = 0.5;

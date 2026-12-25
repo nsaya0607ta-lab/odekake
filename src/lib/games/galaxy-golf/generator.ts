@@ -9,11 +9,12 @@
  */
 import { ANGLE_STEPS, BODIES, FIELD, STAR_COUNT, type BodyKind } from "./config";
 import { createRng, dcos, dsin, hashSeed, TAU } from "./dmath";
-import { createWorld, fly, teeLie } from "./physics";
-import { countBits, isGoal, parOf, rankCells, scan, sureness, surest, type Work } from "./solver";
+import { canShoot, createWorld, fly, liePoint, teeLie } from "./physics";
+import { angleStepsOf, countBits, isGoal, parOf, rankCells, scan, sureness, surest, wrapAngle, type Work } from "./solver";
 import type { Body, Course, Flight, Level, Point, Shot, Warp } from "./types";
 
-export type Layout = "up" | "cross" | "uturn";
+/** スタートとゴールの置きかた：下から上・ななめ・左右どうし・まんなかから外へ */
+export type Layout = "up" | "cross" | "uturn" | "center";
 
 export type Recipe = {
   /** スタートとゴールのほかに置く星（かならず出すもの） */
@@ -38,8 +39,12 @@ export type Recipe = {
   start?: BodyKind;
   /** パーの下限（むずかしい用。なければ気にしない） */
   minPar?: number;
+  /** パーの上限（ふつう用。なければ気にしない） */
+  maxPar?: number;
   /** 金平糖を気にしないで直接ゴールをねらうときの、確かさの上限（むずかしい用。なければ気にしない） */
   maxDirect?: number;
+  /** ほとんど曲げずに（星を使わずに）ゴールへ入れるときの、確かさの上限。なければ気にしない */
+  maxStraight?: number;
   /** この回数ためしても見つからなければ、条件を少しゆるめる（待ち時間が長くなりすぎないように） */
   easeAfter?: number;
 };
@@ -65,7 +70,7 @@ const GAP = 30;
 function placeBodies(rng: () => number, recipe: Recipe): { bodies: Body[]; tee: number } | null {
   const between = (a: number, b: number) => a + (b - a) * rng();
   const pick = <T,>(list: readonly T[]): T => list[Math.min(list.length - 1, Math.floor(rng() * list.length))]!;
-  const layout = pick(recipe.layouts ?? (["up", "up", "cross", "uturn"] as const));
+  const layout = pick(recipe.layouts ?? (["up", "up", "up", "cross", "cross", "uturn", "center"] as const));
   const flip = rng() < 0.5;
   const fx = (x: number) => (flip ? FIELD.w - x : x);
 
@@ -75,14 +80,20 @@ function placeBodies(rng: () => number, recipe: Recipe): { bodies: Body[]; tee: 
   let start: Point;
   let home: Point;
   if (layout === "up") {
-    start = { x: between(70, 290), y: between(478, 512) };
-    home = { x: between(80, 280), y: between(86, 130) };
+    start = { x: between(70, FIELD.w - 70), y: between(FIELD.h - 90, FIELD.h - 48) };
+    home = { x: between(80, FIELD.w - 80), y: between(86, 150) };
   } else if (layout === "cross") {
-    start = { x: fx(between(48, 80)), y: between(430, 510) };
-    home = { x: fx(between(256, 284)), y: between(92, 230) };
+    start = { x: fx(between(48, 92)), y: between(FIELD.h - 170, FIELD.h - 50) };
+    home = { x: fx(between(FIELD.w - 112, FIELD.w - 76)), y: between(92, 280) };
+  } else if (layout === "uturn") {
+    start = { x: fx(between(56, 100)), y: between(FIELD.h - 150, FIELD.h - 50) };
+    home = { x: fx(between(FIELD.w - 118, FIELD.w - 78)), y: between(FIELD.h - 230, FIELD.h - 82) };
   } else {
-    start = { x: fx(between(56, 90)), y: between(450, 510) };
-    home = { x: fx(between(252, 282)), y: between(400, 478) };
+    // ゴールは四すみのどこか。スタートは、まんなかから、ゴールと反対の側へ少しずらす
+    const top = rng() < 0.65;
+    start = { x: between(FIELD.w * 0.46, FIELD.w * 0.62), y: FIELD.h * (top ? between(0.54, 0.68) : between(0.32, 0.44)) };
+    if (flip) start.x = FIELD.w - start.x;
+    home = { x: fx(between(76, 116)), y: top ? between(86, 136) : between(FIELD.h - 116, FIELD.h - 84) };
   }
   const bodies: Body[] = [
     { k: startKind, x: Math.floor(start.x), y: Math.floor(start.y), r: startR },
@@ -132,7 +143,7 @@ function placeBodies(rng: () => number, recipe: Recipe): { bodies: Body[]; tee: 
   // 球を置くところ：だいたい銀河のまんなか向き
   const cx = FIELD.w / 2 - start.x;
   const cy = FIELD.h * 0.45 - start.y;
-  const len = Math.sqrt(cx * cx + cy * cy);
+  const len = Math.sqrt(cx * cx + cy * cy) || 1;
   let best = 0;
   let bestDot = -2;
   for (let a = 0; a < ANGLE_STEPS; a += 50) {
@@ -193,7 +204,7 @@ function placeExtras(rng: () => number, recipe: Recipe, bodies: readonly Body[])
 
 /** 軌道のみごとさ。よく曲がり、しかけを使い、長すぎず、画面の外に出ないほど高い */
 function beauty(f: Flight, outside: number): number {
-  return Math.min(f.bend, 7) + Math.min(f.bounces, 3) * 0.7 + f.warps * 1.4 - Math.max(0, f.time - 4.5) * 0.8 - outside * 9;
+  return Math.min(f.bend, 7) + Math.min(f.bounces, 3) * 0.7 + f.warps * 1.4 - Math.max(0, f.time - 5.5) * 0.8 - outside * 9;
 }
 
 function putStars(course: Course, ace: Shot): { stars: Point[]; outside: number } | null {
@@ -213,9 +224,9 @@ function putStars(course: Course, ace: Shot): { stars: Point[]; outside: number 
     const y = trace.ys[i]!;
     if (x < 16 || x > FIELD.w - 16 || y < 20 || y > FIELD.h - 20) return false;
     if (!farFromBodies(course.bodies, x, y, 13)) return false;
-    if ((x - tee.x) * (x - tee.x) + (y - tee.y) * (y - tee.y) < 62 * 62) return false;
+    if ((x - tee.x) * (x - tee.x) + (y - tee.y) * (y - tee.y) < 72 * 72) return false;
     if (course.warps.some((p) => (p.ax - x) ** 2 + (p.ay - y) ** 2 < 32 * 32 || (p.bx - x) ** 2 + (p.by - y) ** 2 < 32 * 32)) return false;
-    return stars.every((s) => (s.x - x) * (s.x - x) + (s.y - y) * (s.y - y) > 54 * 54);
+    return stars.every((s) => (s.x - x) * (s.x - x) + (s.y - y) * (s.y - y) > 64 * 64);
   };
   const stars: Point[] = [];
   for (let k = 0; k < STAR_COUNT; k += 1) {
@@ -232,6 +243,9 @@ function putStars(course: Course, ace: Shot): { stars: Point[]; outside: number 
 }
 
 const ALL_STARS = (1 << STAR_COUNT) - 1;
+
+/** ほとんど曲がらず、はねもワープもしないで入った */
+export const isStraight = (f: Flight): boolean => f.end === "goal" && f.bend < 1 && f.bounces === 0 && f.warps === 0;
 
 /** 1つの種から1回だけ作ってみる。条件に合わなければ null */
 export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omit<Made, "tries"> | null> {
@@ -262,6 +276,32 @@ export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omi
   }
   if (quick.goals === 0 || quick.goals / quick.shots > recipe.open[1] * 1.8) return null;
 
+  // ゴールのほうへまっすぐ打つだけで入るものは、総当たりの前に捨てる（計算を半分くらいにへらせる）
+  if (recipe.maxStraight !== undefined) {
+    const ball = liePoint(world, tee);
+    const aim = angleStepsOf(world.x[world.home]! - ball.x, world.y[world.home]! - ball.y);
+    for (const p of [200, 150, 105]) {
+      /** まっすぐ入る向きが、ひとつづきになっているところのまん中をねらう */
+      let run: number[] = [];
+      const lines: number[][] = [];
+      for (let a = aim - 180; a <= aim + 180; a += 15) {
+        const shot = { a: wrapAngle(a), p };
+        const hit = canShoot(tee, shot) && isStraight(fly(world, tee, shot));
+        if (hit) run.push(a);
+        if (run.length && (!hit || a + 15 > aim + 180)) {
+          lines.push(run);
+          run = [];
+        }
+      }
+      yield 25;
+      for (const line of lines) {
+        const sure = sureness(world, tee, { a: wrapAngle(line[line.length >> 1]!), p }, isStraight);
+        yield 25;
+        if (sure > recipe.maxStraight) return null;
+      }
+    }
+  }
+
   const first = yield* scan(world, tee, fine ? 10 : 20, fine ? 5 : 10);
   const openness = first.goals / first.shots;
   if (openness < recipe.open[0] || openness > recipe.open[1]) return null;
@@ -272,12 +312,18 @@ export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omi
     if (easy && easy.sure > recipe.maxDirect) return null;
   }
 
+  // 星を使わずに、まっすぐ入れられてしまうものも捨てる
+  if (recipe.maxStraight !== undefined) {
+    const plain = yield* surest(world, tee, first, isStraight, fine ? 20 : 5);
+    if (plain && plain.sure > recipe.maxStraight) return null;
+  }
+
   // 一筆書きの候補：しかけを使ってよく曲がるものから順に、金平糖を置いて、ぶれへの強さをはかる
   const use = recipe.use ?? [];
   const minBend = recipe.bend ?? 1.5;
   const byBeauty = rankCells(first, isGoal)
     .filter(({ flight: f }) => {
-      if (f.time < 1.1 || f.time > 7 || f.bend < minBend) return false;
+      if (f.time < 1.1 || f.time > 8.5 || f.bend < minBend) return false;
       return use.every((u) => (u === "bounce" ? f.bounces > 0 : u === "warp" ? f.warps > 0 : true));
     })
     .sort((a, b) => beauty(b.flight, 0) + b.score * 0.25 - beauty(a.flight, 0) - a.score * 0.25 || a.shot.p - b.shot.p || a.shot.a - b.shot.a);
@@ -309,6 +355,7 @@ export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omi
 
   const grade = yield* parOf(ace.course, fine);
   if (recipe.minPar !== undefined && grade.par < recipe.minPar) return null;
+  if (recipe.maxPar !== undefined && grade.par > recipe.maxPar) return null;
   return {
     course: { ...ace.course, par: grade.par },
     ace: ace.shot,
@@ -324,7 +371,7 @@ export function* tryCourse(seed: number, recipe: Recipe, fine = false): Work<Omi
 /** 条件に合うものができるまで、種を変えて作る */
 export function* makeCourse(seed: number, recipe: Recipe, opts: { fine?: boolean; maxTries?: number } = {}): Work<Made | null> {
   const max = opts.maxTries ?? 400;
-  const eased: Recipe = { ...recipe, open: [recipe.open[0], recipe.open[1] * 1.6], sure: [recipe.sure[0] * 0.7, recipe.sure[1] * 1.3], bend: (recipe.bend ?? 1.5) * 0.7, maxDirect: undefined };
+  const eased: Recipe = { ...recipe, open: [recipe.open[0], recipe.open[1] * 1.6], sure: [recipe.sure[0] * 0.7, recipe.sure[1] * 1.3], bend: (recipe.bend ?? 1.5) * 0.7, maxDirect: undefined, maxStraight: recipe.maxStraight && 0.85 };
   for (let i = 0; i < max; i += 1) {
     const made = yield* tryCourse((seed + Math.imul(i + 1, 0x9e3779b1)) >>> 0, i >= (recipe.easeAfter ?? max) ? eased : recipe, opts.fine);
     if (made) return { ...made, tries: i + 1 };
@@ -336,13 +383,13 @@ export function* makeCourse(seed: number, recipe: Recipe, opts: { fine?: boolean
 
 /** 曜日ごとに顔ぶれが変わる（日曜がいちばんにぎやか） */
 export const FREE_RECIPES: { name: string; recipe: Recipe }[] = [
-  { name: "おまつり銀河", recipe: { planets: ["suika", "temari", "ume"], maybe: ["mikan", "daifuku"], extra: 1, warps: 1, open: [0.004, 0.06], sure: [0.12, 0.8], use: ["warp"], bend: 1.6 } },
-  { name: "みかん銀河", recipe: { planets: ["suika", "mikan", "mikan"], maybe: ["daifuku"], extra: 1, open: [0.008, 0.07], sure: [0.2, 0.9], bend: 2.4 } },
-  { name: "てまり銀河", recipe: { planets: ["temari", "temari", "mikan"], maybe: ["suika"], extra: 1, open: [0.006, 0.07], sure: [0.14, 0.8], use: ["bounce"], bend: 1.2 } },
-  { name: "わたあめ銀河", recipe: { planets: ["suika", "daifuku"], maybe: ["mikan", "ume"], extra: 1, clouds: 2, open: [0.006, 0.07], sure: [0.14, 0.9], use: ["cloud"], bend: 2 } },
-  { name: "うめぼし銀河", recipe: { planets: ["ume", "ume", "mikan"], maybe: ["suika", "daifuku"], extra: 1, open: [0.006, 0.07], sure: [0.14, 0.9], bend: 2 } },
-  { name: "ちくわ銀河", recipe: { planets: ["suika", "mikan"], maybe: ["temari", "daifuku"], extra: 1, warps: 1, open: [0.006, 0.07], sure: [0.12, 0.8], use: ["warp"], bend: 1.5 } },
-  { name: "お月見銀河", recipe: { planets: ["mikan", "daifuku"], maybe: ["ume", "mame"], extra: 1, moons: 1, open: [0.006, 0.07], sure: [0.12, 0.8], bend: 1.8 } },
+  { name: "おまつり銀河", recipe: { planets: ["suika", "temari", "ume", "mikan"], maybe: ["mikan", "daifuku", "temari"], extra: 1, warps: 1, open: [0.004, 0.06], sure: [0.12, 0.8], use: ["warp"], bend: 1.6, maxStraight: 0.65, maxPar: 3, easeAfter: 14 } },
+  { name: "みかん銀河", recipe: { planets: ["suika", "mikan", "mikan", "mikan"], maybe: ["daifuku", "suika"], extra: 1, open: [0.006, 0.07], sure: [0.2, 0.9], bend: 2.4, maxStraight: 0.65, maxPar: 3, easeAfter: 14 } },
+  { name: "てまり銀河", recipe: { planets: ["temari", "temari", "mikan", "mikan"], maybe: ["suika", "temari"], extra: 1, open: [0.005, 0.07], sure: [0.14, 0.8], use: ["bounce"], bend: 1.2, maxStraight: 0.65, maxPar: 3, easeAfter: 14 } },
+  { name: "わたあめ銀河", recipe: { planets: ["suika", "daifuku", "mikan"], maybe: ["mikan", "ume", "daifuku"], extra: 1, clouds: 2, open: [0.005, 0.07], sure: [0.14, 0.9], use: ["cloud"], bend: 2, maxStraight: 0.65, maxPar: 3, easeAfter: 14 } },
+  { name: "うめぼし銀河", recipe: { planets: ["ume", "ume", "mikan", "mikan"], maybe: ["suika", "daifuku"], extra: 1, open: [0.005, 0.07], sure: [0.14, 0.9], bend: 2, maxStraight: 0.65, maxPar: 3, easeAfter: 14 } },
+  { name: "ちくわ銀河", recipe: { planets: ["suika", "mikan", "mikan"], maybe: ["temari", "daifuku"], extra: 1, warps: 1, open: [0.005, 0.07], sure: [0.12, 0.8], use: ["warp"], bend: 1.5, maxStraight: 0.65, maxPar: 3, easeAfter: 14 } },
+  { name: "お月見銀河", recipe: { planets: ["mikan", "mikan", "daifuku"], maybe: ["ume", "mame", "suika"], extra: 1, moons: 1, open: [0.005, 0.07], sure: [0.12, 0.8], bend: 1.8, maxStraight: 0.65, maxPar: 3, easeAfter: 14 } },
 ];
 
 /** 日付（YYYY-MM-DD）の曜日。日曜が 0 */
@@ -353,13 +400,13 @@ export function weekdayOf(date: string): number {
 
 /** 「むずかしい」の、曜日ごとの顔ぶれ。直接ねらっても決まりにくく、パーは3か4 */
 export const HARD_RECIPES: { name: string; recipe: Recipe }[] = [
-  { name: "おまつり銀河", recipe: { planets: ["suika", "temari", "ume"], maybe: ["mame", "mikan"], extra: 1, clouds: 1, warps: 2, open: [0.002, 0.05], sure: [0.07, 0.36], use: ["warp"], bend: 2, minPar: 3, maxDirect: 0.88, easeAfter: 24 } },
-  { name: "みかん銀河", recipe: { planets: ["suika", "mikan", "mikan"], maybe: ["mikan"], extra: 1, open: [0.002, 0.05], sure: [0.1, 0.4], bend: 2.8, minPar: 3, maxDirect: 0.88, easeAfter: 24 } },
-  { name: "てまり銀河", recipe: { planets: ["temari", "temari", "temari", "mikan"], maybe: ["ume"], extra: 1, open: [0.002, 0.05], sure: [0.08, 0.36], use: ["bounce"], bend: 1.8, minPar: 3, maxDirect: 0.88, easeAfter: 24 } },
-  { name: "わたあめ銀河", recipe: { planets: ["suika", "daifuku", "mikan"], maybe: ["mikan", "ume"], extra: 1, clouds: 2, open: [0.002, 0.05], sure: [0.09, 0.4], use: ["cloud"], bend: 2.4, minPar: 3, maxDirect: 0.95, easeAfter: 24 } },
-  { name: "うめぼし銀河", recipe: { planets: ["ume", "ume", "ume", "mikan"], maybe: ["suika"], extra: 1, open: [0.002, 0.05], sure: [0.09, 0.4], bend: 2.2, minPar: 3, maxDirect: 0.95, easeAfter: 24 } },
-  { name: "ちくわ銀河", recipe: { planets: ["suika", "temari", "mikan"], maybe: ["ume"], extra: 1, warps: 2, open: [0.002, 0.05], sure: [0.08, 0.36], use: ["warp"], bend: 1.8, minPar: 3, maxDirect: 0.88, easeAfter: 24 } },
-  { name: "お月見銀河", recipe: { planets: ["mikan", "mame", "mame"], maybe: ["mikan", "daifuku"], extra: 1, moons: 1, open: [0.002, 0.05], sure: [0.09, 0.4], bend: 2.2, minPar: 3, maxDirect: 0.88, easeAfter: 24 } },
+  { name: "おまつり銀河", recipe: { planets: ["suika", "temari", "ume", "mikan"], maybe: ["mame", "mikan"], extra: 1, clouds: 1, warps: 2, open: [0.002, 0.05], sure: [0.07, 0.36], use: ["warp"], bend: 2, minPar: 3, maxDirect: 0.88, maxStraight: 0.6, easeAfter: 24 } },
+  { name: "みかん銀河", recipe: { planets: ["suika", "mikan", "mikan", "mikan"], maybe: ["mikan", "suika"], extra: 1, open: [0.002, 0.05], sure: [0.1, 0.4], bend: 2.8, minPar: 3, maxDirect: 0.88, maxStraight: 0.6, easeAfter: 24 } },
+  { name: "てまり銀河", recipe: { planets: ["temari", "temari", "temari", "mikan", "mikan"], maybe: ["ume"], extra: 1, open: [0.002, 0.05], sure: [0.08, 0.36], use: ["bounce"], bend: 1.8, minPar: 3, maxDirect: 0.88, maxStraight: 0.6, easeAfter: 24 } },
+  { name: "わたあめ銀河", recipe: { planets: ["suika", "daifuku", "mikan", "mikan"], maybe: ["mikan", "ume"], extra: 1, clouds: 2, open: [0.002, 0.05], sure: [0.09, 0.4], use: ["cloud"], bend: 2.4, minPar: 3, maxDirect: 0.95, maxStraight: 0.6, easeAfter: 24 } },
+  { name: "うめぼし銀河", recipe: { planets: ["ume", "ume", "ume", "mikan", "mikan"], maybe: ["suika"], extra: 1, open: [0.002, 0.05], sure: [0.09, 0.4], bend: 2.2, minPar: 3, maxDirect: 0.95, maxStraight: 0.6, easeAfter: 24 } },
+  { name: "ちくわ銀河", recipe: { planets: ["suika", "temari", "mikan", "mikan"], maybe: ["ume", "temari"], extra: 1, warps: 2, open: [0.002, 0.05], sure: [0.08, 0.36], use: ["warp"], bend: 1.8, minPar: 3, maxDirect: 0.88, maxStraight: 0.6, easeAfter: 24 } },
+  { name: "お月見銀河", recipe: { planets: ["mikan", "mikan", "mame", "mame"], maybe: ["mikan", "daifuku"], extra: 1, moons: 1, open: [0.002, 0.05], sure: [0.09, 0.4], bend: 2.2, minPar: 3, maxDirect: 0.88, maxStraight: 0.6, easeAfter: 24 } },
 ];
 
 const RECIPES = { normal: FREE_RECIPES, hard: HARD_RECIPES };
