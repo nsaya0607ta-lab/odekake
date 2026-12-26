@@ -18,7 +18,7 @@ export type Pitch = {
 
 /** 右打ち・左打ち */
 export type Hand = "right" | "left";
-/** ねらい：おまかせ（タイミングだけ）・じぶんで（ミートの場所もねらう） */
+/** 打ちかた：self は「ねらって打つ」（バットの場所も合わせる。ふつうはこちら）、auto は「かんたん」（タイミングだけ） */
 export type AimMode = "auto" | "self";
 
 export type BatId = "wood" | "metal" | "baguette" | "daikon" | "bone" | "negi" | "kanabo" | "gold";

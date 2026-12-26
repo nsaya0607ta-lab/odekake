@@ -1,5 +1,5 @@
 /** 点数：飛んだ距離がそのまま点になる。的・ホームラン・つづけて打つと、もっとふえる */
-import { SELF_AIM_RATE, targetOf } from "./config";
+import { EASY_RATE, targetOf } from "./config";
 import type { AimMode, BallResult, Contact, Flight, Pitch, ResultKind } from "./types";
 
 export const POINTS = {
@@ -33,7 +33,7 @@ export function scoreHit(pitch: Pitch, contact: Contact, flight: Flight, err: nu
   const bonus = flight.hits.reduce((sum, id) => sum + targetOf(id).points, 0);
   if (kind === "foul") {
     // ファウルでも、的に当てれば的の点だけは入る
-    return { result: { ...base, kind, streak: 1, points: round(bonus * (mode === "self" ? SELF_AIM_RATE : 1)) }, streak: 0 };
+    return { result: { ...base, kind, streak: 1, points: round(bonus * (mode === "auto" ? EASY_RATE : 1)) }, streak: 0 };
   }
   const next = streak + 1;
   const rate = streakRate(next);
@@ -41,7 +41,7 @@ export function scoreHit(pitch: Pitch, contact: Contact, flight: Flight, err: nu
   if (kind === "homer") points += POINTS.homer;
   if (contact.just) points += POINTS.just;
   if (flight.caught) points += POINTS.catch;
-  points *= rate * (pitch.gold ? 2 : 1) * (mode === "self" ? SELF_AIM_RATE : 1);
+  points *= rate * (pitch.gold ? 2 : 1) * (mode === "auto" ? EASY_RATE : 1);
   return { result: { ...base, kind, streak: rate, points: round(points) }, streak: next };
 }
 

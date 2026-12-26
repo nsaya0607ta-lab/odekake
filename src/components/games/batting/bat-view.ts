@@ -1,11 +1,15 @@
 /** バットの形と、スイングの動き。持っているのは、フレブルのなかまの前あし */
 import * as THREE from "three";
+import { BAT_TILT, BEST_DY } from "@/lib/games/batting/config";
 import type { BatId, Hand } from "@/lib/games/batting/types";
 import { Builder } from "./build";
+import { sweetTexture } from "./textures";
 
 /** 根もと（にぎり）から、しんまでの長さ（m） */
 export const SWEET = 0.68;
 const LENGTH = 0.9;
+/** 画面に出すバットの大きさ */
+const SCALE = 1.06;
 
 const lathe = (points: [number, number][], seg = 22) => new THREE.LatheGeometry(points.map(([r, y]) => new THREE.Vector2(r, y)), seg);
 
@@ -150,7 +154,7 @@ export class BatView {
       this.mesh.geometry.dispose();
     }
     this.mesh = new THREE.Mesh(batGeometry(id), this.material);
-    this.mesh.scale.setScalar(1.06);
+    this.mesh.scale.setScalar(SCALE);
     this.bat.add(this.mesh);
     (this.trail.material.uniforms.uColor!.value as THREE.Color).set(color);
   }
@@ -160,13 +164,13 @@ export class BatView {
     this.root.scale.x = this.side;
   }
 
-  /** ねらった場所（m）へ、lead 秒後に当たるように振る */
+  /** しんが（x, y, z）を、lead 秒後に通るように振る */
   swing(x: number, y: number, z: number, lead: number, err: number): void {
     this.since = 0;
     this.lead = lead;
     // 早ければ前で、おそければ手もとで。バットの向きも、それだけ回っている
     const turn = Math.max(-0.7, Math.min(0.7, -err * 7));
-    const d1 = v(Math.cos(turn), -0.1, -Math.sin(turn)).normalize();
+    const d1 = v(Math.cos(turn), -BAT_TILT, -Math.sin(turn)).normalize();
     const point = v(x * this.side, y, z);
     this.keys = [
       { t: 0, hand: v(-0.5, 1.06, 0.62), dir: v(0.16, 0.9, 0.4).normalize() },
@@ -251,5 +255,63 @@ export class BatView {
   reset(): void {
     this.since = Math.max(this.since, 0.85);
     this.fade = 0;
+  }
+}
+
+/**
+ * ねらいの影：当たる瞬間に、バットがどこを横切るか
+ * =============================================================
+ * 手に持っているのと同じ形を、当たる瞬間の向き・場所に、すきとおらせて出す。ここに球が重なれば当たる
+ */
+export class BatGhost {
+  readonly root = new THREE.Group();
+  private body = new THREE.Group();
+  private meshes: THREE.Mesh[];
+  private mask = new THREE.MeshBasicMaterial({ colorWrite: false, transparent: true });
+  private fill = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false });
+  private rim = new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: new THREE.Color("#fff6c4") }, uAlpha: { value: 1 } },
+    vertexShader: "void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position + normal * 0.0085, 1.0); }",
+    fragmentShader: "uniform vec3 uColor; uniform float uAlpha; void main() { gl_FragColor = vec4(uColor, uAlpha); \n#include <colorspace_fragment>\n }",
+    transparent: true,
+    depthWrite: false,
+    side: THREE.BackSide,
+  });
+  private sweet: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+
+  constructor() {
+    const dir = v(1, -BAT_TILT, 0).normalize();
+    this.body.position.copy(dir).multiplyScalar(-SWEET);
+    this.body.quaternion.setFromUnitVectors(v(0, 1, 0), dir);
+    // さきに奥行きだけをかいて、部品の重なりが濃く見えないようにする
+    this.meshes = [this.mask, this.fill, this.rim].map((m, i) => {
+      const mesh = new THREE.Mesh(new THREE.BufferGeometry(), m);
+      mesh.renderOrder = 12 + i;
+      mesh.scale.setScalar(SCALE);
+      this.body.add(mesh);
+      return mesh;
+    });
+    this.sweet = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.13), new THREE.MeshBasicMaterial({ map: sweetTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide }));
+    this.sweet.position.set(0, BEST_DY, 0.07);
+    this.sweet.renderOrder = 16;
+    this.root.add(this.body, this.sweet);
+    this.root.visible = false;
+  }
+
+  set(id: BatId, meet: number, hand: Hand): void {
+    this.meshes[0]!.geometry.dispose();
+    const g = batGeometry(id);
+    for (const m of this.meshes) m.geometry = g;
+    this.sweet.scale.set(meet, meet, 1);
+    this.root.scale.x = hand === "right" ? 1 : -1;
+  }
+
+  /** k は濃さ（0〜1） */
+  show(x: number, y: number, k: number): void {
+    this.root.visible = k > 0.03;
+    this.root.position.set(x, y, 0);
+    this.fill.opacity = 0.62 * k;
+    this.rim.uniforms.uAlpha!.value = 0.95 * k;
+    this.sweet.material.opacity = k;
   }
 }

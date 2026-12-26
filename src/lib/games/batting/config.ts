@@ -10,34 +10,43 @@ export const GAME_BALLS = 20;
 /** 金のボール（点2倍）が来る球（1からかぞえる） */
 export const GOLD_BALLS = [10, 20] as const;
 /** ホームランダービー：ホームランでなかった球がこの数になったらおしまい */
-export const DERBY_OUTS = 7;
+export const DERBY_OUTS = 10;
+/** 「かんたん」で打つときの、ダービーのはずれの数 */
+export const DERBY_OUTS_EASY = 3;
 
 /* ---------- 投球 ---------- */
 
 /** マシンのうでから、球がはなれる場所 */
 export const RELEASE: Vec = { x: -0.94, y: 2.88, z: -17.7 };
 /** 画面の中の時間は、ほんものの何倍か（小さい画面でも見えるように、少しゆっくり） */
-export const PACE = 1.5;
+export const PACE = 1.35;
 /** ストライクゾーン（m）。球はこの中（変化球は、すこし外にも）に来る */
 export const ZONE = { x: 0.25, low: 0.48, high: 1.06 } as const;
 
 /* ---------- スイング ---------- */
 
-/** タップしてから、バットが球の通り道に来るまで（秒） */
+/** 指をはなしてから、バットが球の通り道に来るまで（秒） */
 export const SWING_LEAD = 0.05;
 /** ファウルラインに飛ぶずれ（秒）。これより大きいとファウル */
-export const FAIR_WINDOW = 0.066;
+export const FAIR_WINDOW = 0.058;
 /** これより大きくずれると空振り（FAIR_WINDOW の何倍か） */
 export const TOUCH_RATIO = 1.65;
 /** ジャストミートになるずれ（FAIR_WINDOW の何倍か） */
 export const JUST_RATIO = 0.22;
-/** 「じぶんでねらう」で当たる、上下のずれ・左右のずれ（m） */
-export const MEET_Y = 0.125;
-export const MEET_X = 0.27;
+/**
+ * 「ねらって打つ」の当たる広さ（m）。画面に出ているバットの形に、球が重なれば当たる。
+ * 上下は、バットの太さ（bats.ts の thick）に、球のぶん（BALL_TOUCH）を足したところまで。
+ * 左右は、しんから先っぽ（TIP_REACH）・にぎりの手前（GRIP_REACH）まで
+ */
+export const BALL_TOUCH = 0.042;
+export const TIP_REACH = 0.3;
+export const GRIP_REACH = 0.42;
+/** 当たる瞬間のバットは、先のほうがすこし下がっている（1m で何 m 下がるか） */
+export const BAT_TILT = 0.1;
 /** いちばん飛ぶ、上下のずれ（球の少し下をたたく。m） */
 export const BEST_DY = 0.034;
-/** 「じぶんでねらう」とき、点にかける倍率 */
-export const SELF_AIM_RATE = 1.5;
+/** 「かんたん」（タイミングだけ）で打つとき、点にかける倍率 */
+export const EASY_RATE = 1 / 3;
 
 /* ---------- 打球 ---------- */
 
