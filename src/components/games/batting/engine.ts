@@ -11,7 +11,7 @@ import type { ThemeId } from "@/lib/games/batting/cages";
 import { BEST_DY, DOG_HOME, DOG_REACT, DOG_SPEED, fenceAt, SWING_LEAD, targetOf, targetPos, TOUCH_RATIO, ZONE } from "@/lib/games/batting/config";
 import { bestTiming, fairWindow, gapOf, meet, reachY } from "@/lib/games/batting/contact";
 import { fly, flightAt } from "@/lib/games/batting/flight";
-import { PITCH_KINDS, pitchAt, pitchTime } from "@/lib/games/batting/pitch";
+import { markAt, PITCH_KINDS, pitchAt, pitchTime } from "@/lib/games/batting/pitch";
 import { derbyOuts, NEW_RUN, scoreHit, scoreMiss, type Run } from "@/lib/games/batting/score";
 import { SWINGS, swingOf, type SwingId } from "@/lib/games/batting/swings";
 import type { AimMode, BallResult, Contact, Flight, Hand, Pitch, TargetId } from "@/lib/games/batting/types";
@@ -206,6 +206,7 @@ export class BattingEngine {
   private aim = { ...AIM_HOME };
   /** 振った瞬間のバットの場所 */
   private swungAim = { ...AIM_HOME };
+  private readonly markPos = { x: 0, y: 0 };
   /** おいている指。free は、すべらせたぶんだけ動かす。skip は、まえの打球を早送りするために押した指 */
   private drag: { id: number; x: number; y: number; free: boolean; skip: boolean } | null = null;
   /** マウス・矢印キーでねらっている（ふれていなくても、バットの形を出す） */
@@ -1480,7 +1481,7 @@ export class BattingEngine {
     this.ghostK += (goal - this.ghostK) * (1 - Math.exp(-dt * (goal > this.ghostK ? 30 : 20)));
     const at = this.swung ? this.swungAim : this.aim;
     this.ghost.show(at.x, at.y, this.ghostK);
-    // 「ねらって打つ」では、球がはなれたときから、来る場所にしるしを出す（曲がる球も、ほんとうに来るところ）
+    // 「ねらって打つ」では、球がはなれたときから、来る場所にしるしを出す。曲がる球では、曲がりに合わせて動く（`markAt`）
     const coming = self && this.phase === "pitch" && this.pt > 0 && !!this.pitch;
     this.spot.visible = review || coming;
     this.spot.material.opacity = review ? 1 : clamp(this.pt * 9, 0, 0.88);
@@ -1489,7 +1490,10 @@ export class BattingEngine {
     this.zoneMat.opacity = self ? 0.7 + call * 0.3 : 0.34;
     this.edgeMat.opacity = self ? 0.38 + call * 0.25 : 0.12;
     const p = this.pitch;
-    if (this.spot.visible) this.spot.position.set(p!.x, p!.y, 0);
+    if (this.spot.visible) {
+      const at = review ? p! : markAt(p!, this.pt, this.markPos);
+      this.spot.position.set(at.x, at.y, 0);
+    }
     const show = plan.ring && !self && this.phase === "pitch" && !this.swung && this.pt > 0 && !!p;
     this.ring.visible = show;
     this.ringGoal.visible = show;
