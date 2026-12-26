@@ -268,6 +268,16 @@ export class Effects {
     }
   }
 
+  /** ロケットバット：当たった所から、火とけむりが、うしろへふき出す */
+  blast(p: THREE.Vector3, power: number): void {
+    const n = Math.round(16 + power * 30);
+    for (let i = 0; i < n; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const s = rnd(0.4, 2.6) * (0.5 + power);
+      this.light.add(p.x, p.y, p.z, Math.cos(a) * s, Math.sin(a) * s, rnd(0.6, 5) * -(0.6 + power), ["#ffe27a", "#ff9a2e", "#ff5a1f"][i % 3]!, this.time, rnd(0.25, 0.7), rnd(0.07, 0.2), -1.5, 2.4, 2);
+    }
+  }
+
   /** 地面についたときの、土や草 */
   dust(x: number, z: number, color: string, power: number, y = 0.12): void {
     const n = Math.round(6 + power * 10);

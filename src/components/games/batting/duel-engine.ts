@@ -855,6 +855,7 @@ export class DuelEngine implements Guest {
     else audio.hit("wood", clamp((ev - 60) / 90, 0.2, 1), good && la > 12 && ev > 142);
     const trail = this.batting ? this.plan!.game!.bat.bat.trail : (["#ffd9a0", "#ffd9a0"] as const);
     fx.impact(this.p.set(t.pitch.x, t.pitch.y, 0), good ? 0.5 : 0.22, trail[0]);
+    if (this.batting && this.plan!.game!.bat.bat.sound === "rocket" && play.kind !== "foul" && !calm) fx.blast(this.p, good ? 1 : 0.5);
     if (this.batting) fx.setTail(trail[0], trail[1], play.kind === "foul" ? 0.4 : 0.8);
     else this.mound.mark(t.pitch, t.pitches - 1);
     this.eventAt = this.tossAt = this.outAt = 0;

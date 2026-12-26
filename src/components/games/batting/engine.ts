@@ -700,6 +700,7 @@ export class BattingEngine {
     const gold = this.pitch!.gold;
     this.ball.setAxis(1, 0, 0);
     this.fx.impact(this.p.set(f.xs[0]!, f.ys[0]!, f.zs[0]!), power, near);
+    if (this.plan!.bat.sound === "rocket" && !foul && !this.opts.calm) this.fx.blast(this.p, power);
     this.fx.setTail(gold ? "#fff0a8" : near, gold ? "#ffae2e" : tip, foul ? 0.4 : 0.62 + power * 0.3);
   }
 

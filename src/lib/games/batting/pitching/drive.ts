@@ -21,6 +21,6 @@ export function drive(hit: Contact, d: Driver, r: () => number): Contact {
   // 試合の打球は、すこし外れた当たりでも、そこそこの速さで飛ぶ（ほんものの野球と同じくらい、ヒットになるように）。
   // もとになるのは、この球をしんで打ったときの速さ。だから、速い球ほど打球も速い
   const full = solidSpeed(d.speed);
-  const ev = full * (0.55 + 0.47 * Math.min(1.06, hit.launch.ev / full)) * (0.814 + 0.16 * d.power);
+  const ev = full * (0.55 + 0.47 * Math.min(1.06 * Math.max(1, d.bat.power), hit.launch.ev / full)) * (0.814 + 0.16 * d.power);
   return { ...hit, launch: { ...hit.launch, ev } };
 }

@@ -8,7 +8,7 @@
  * ・打球の速さは、ほんものの野球と同じ式（solidSpeed）。同じ当たりなら、速い球ほど遠くへ飛ぶ
  */
 import type { BatSpec } from "./bats";
-import { BALL_TOUCH, BAT_SPEED, BAT_TILT, BEST_DY, BOUNCE, COURSE_SHIFT, FAIR_WINDOW, GRIP_REACH, JUST_RATIO, PLATE_RATE, TIP_REACH, TOUCH_RATIO, ZONE } from "./config";
+import { BALL_TOUCH, BAT_SPEED, BAT_TILT, BEST_DY, BOUNCE, COURSE_SHIFT, EVEN_SPEED, FAIR_WINDOW, GRIP_REACH, JUST_RATIO, PLATE_RATE, TIP_REACH, TOUCH_RATIO, ZONE } from "./config";
 import type { SwingSpec } from "./swings";
 import type { AimMode, Contact, Hand, Pitch } from "./types";
 
@@ -40,6 +40,13 @@ export const bestTiming = (pitch: Pitch, hand: Hand): number => clamp(pitch.x / 
 /** しんで打ったときの、打球の速さ（km/h）。球が速いほど、はねかえりも速い（BOUNCE の式） */
 export const solidSpeed = (speed: number): number => BOUNCE * PLATE_RATE * speed + (1 + BOUNCE) * BAT_SPEED;
 
+/**
+ * このバットのしんで打ったときの、打球の速さ（km/h）。はねかえり（bounce）のいいバットは、そのぶん重くて、振るのがおそい
+ * （バットの速さを、EVEN_SPEED の球でほかのバットとそろうように決めると、solidSpeed の式はこの形になる）。
+ * だから、はねかえりのいいバットは速い球に、かるくて速く振れるバットはおそい球に強い
+ */
+export const batSpeed = (speed: number, bat: BatSpec): number => (solidSpeed(speed) + (bat.bounce - BOUNCE) * PLATE_RATE * (speed - EVEN_SPEED)) * bat.power;
+
 /** 球が、バットのしんからどれだけ先（dx）・バットの軸からどれだけ上（dy）を通るか（m） */
 export function gapOf(pitch: Pitch, aim: { x: number; y: number }, hand: Hand): { dx: number; dy: number } {
   const dx = (pitch.x - aim.x) * (hand === "right" ? 1 : -1);
@@ -66,7 +73,7 @@ export function meet(s: SwingInput): Contact | null {
   // バットは、下からすくい上げるように回る。早いほど上がり、おそいほど低くなる
   const rise = -n * (s.mode === "self" ? 6 : 12);
 
-  const la = clamp(26.92 + 480 * (dy - BEST_DY) + rise + s.swing.lift, -38, 78);
+  const la = clamp(26.92 + 480 * (dy - BEST_DY) + rise + s.swing.lift + s.bat.lift, -38, 78);
   // すこしのずれでも、左右にはしっかり散る
   const spray = side * Math.sign(n) * Math.abs(n) ** 0.82 * 45 + clamp(dx * side * 26, -6, 6);
 
@@ -81,7 +88,7 @@ export function meet(s: SwingInput): Contact | null {
   // 「かんたん」は、いつもいい高さで打てるので、まんなかを外したときの力を、すこし下げる
   const [base, extra] = s.mode === "self" ? [1, 0.12] : [0.95, 0.18];
   const sweet = extra * Math.exp(-((off / 0.12) ** 2) - ((dy - BEST_DY) / 0.03) ** 2 - (dx / 0.09) ** 2);
-  const ev = solidSpeed(s.pitch.speed) * base * s.bat.power * s.swing.power * quality * (1 + sweet);
+  const ev = batSpeed(s.pitch.speed, s.bat) * base * s.swing.power * quality * (1 + sweet);
 
   // 下をたたくほどバックスピン。流した球・引っぱった球は、ファウルのほうへ切れていく
   const spin = clamp(900 + la * 62, -2200, 4200);

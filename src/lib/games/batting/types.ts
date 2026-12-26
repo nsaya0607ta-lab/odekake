@@ -25,7 +25,9 @@ export type Hand = "right" | "left";
 /** 打ちかた：self は「ねらって打つ」（バットの場所も合わせる。ふつうはこちら）、auto は「かんたん」（タイミングだけ） */
 export type AimMode = "auto" | "self";
 
-export type BatId = "wood" | "metal" | "baguette" | "daikon" | "bone" | "negi" | "kanabo" | "gold";
+export type BatId =
+  | "wood" | "metal" | "baguette" | "daikon" | "bone" | "negi" | "kanabo" | "gold"
+  | "bamboo" | "ehomaki" | "hagoita" | "harisen" | "sanma" | "rocket" | "spring" | "galaxy";
 
 export type TargetId = "machine" | "taiko" | "bell" | "balloonA" | "balloonB" | "screen" | "board" | "neko" | "daruma" | "tako" | "wheel";
 

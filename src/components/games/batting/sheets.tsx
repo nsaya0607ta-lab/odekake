@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BATS } from "@/lib/games/batting/bats";
 import { TARGETS } from "@/lib/games/batting/config";
 import type { PitcherSave } from "@/lib/games/batting/pitching/record";
 import { FORMS, type FormId } from "@/lib/games/batting/pitching/throwing";
-import { batStamps, hasBat, stampsFor, type SaveData } from "@/lib/games/batting/progress";
+import { batStamps, freshBats, hasBat, stampsFor, type SaveData } from "@/lib/games/batting/progress";
 import { SWINGS } from "@/lib/games/batting/swings";
 import { formatPoints, POINTS } from "@/lib/games/batting/score";
 import type { AimMode, BatId, Hand } from "@/lib/games/batting/types";
@@ -31,11 +31,15 @@ function Meter({ label, value }: { label: string; value: number }) {
   );
 }
 
-export function BatSheet({ save, pictures, onPick, onClose }: { save: SaveData; pictures: Map<BatId, string>; onPick: (id: BatId) => void; onClose: () => void }) {
+export function BatSheet({ save, pictures, onPick, onSeen, onClose }: { save: SaveData; pictures: Map<BatId, string>; onPick: (id: BatId) => void; /** ひらいた（「NEW」を消す） */ onSeen: () => void; onClose: () => void }) {
+  // ひらいたときに新しかったものは、とじるまで「NEW」のまま
+  const [fresh] = useState(() => new Set(freshBats(save).map((b) => b.id)));
+  useEffect(() => onSeen(), [onSeen]);
+  const have = BATS.filter((b) => hasBat(save, b)).length;
   return (
     <Sheet title="バットだな" onClose={onClose} wide>
       <p className={styles.note}>
-        スタンプが集まると、バットがふえます（いま <b>{batStamps(save)}こ</b>。試合のスタンプも、数に入ります）。
+        <b>{have}</b> / {BATS.length}本。スタンプが集まると、バットがふえます（いま <b>{batStamps(save)}こ</b>。試合のスタンプも、数に入ります）。
       </p>
       <ul className={styles.batList}>
         {BATS.map((b) => {
@@ -49,14 +53,19 @@ export function BatSheet({ save, pictures, onPick, onClose }: { save: SaveData; 
                   {!open ? <Icon name="lock" /> : null}
                 </span>
                 <span className={styles.batText}>
-                  <b>{open ? b.name : "？？？"}</b>
+                  <b>
+                    {open ? b.name : "？？？"}
+                    {open && b.trait ? <i className={styles.trait}>{b.trait}</i> : null}
+                    {fresh.has(b.id) ? <i className={styles.fresh}>NEW</i> : null}
+                  </b>
                   {open ? (
                     <>
                       <small>{b.lead}</small>
                       <span className={styles.meters}>
-                        <Meter label="飛ぶ" value={grade(b.power, 0.965, 1.075)} />
-                        <Meter label="しん" value={grade(b.meet, 0.88, 1.18)} />
-                        <Meter label="タイミング" value={grade(b.timing, 0.86, 1.16)} />
+                        <Meter label="飛ぶ" value={grade(b.power, 0.955, 1.1)} />
+                        <Meter label="しん" value={grade(b.meet, 0.76, 1.24)} />
+                        <Meter label="太さ" value={grade(b.thick, 0.033, 0.069)} />
+                        <Meter label="タイミング" value={grade(b.timing, 0.86, 1.14)} />
                       </span>
                     </>
                   ) : (
@@ -69,7 +78,7 @@ export function BatSheet({ save, pictures, onPick, onClose }: { save: SaveData; 
           );
         })}
       </ul>
-      <p className={styles.note}>「しん」の広さとバットの太さは、「ねらって打つ」のときに関係します。太いバットほど、球に当たりやすくなります。</p>
+      <p className={styles.note}>太いバットほど、球に当たりやすくなります。「しん」が広いと、まんなかを外してもよく飛びます（どちらも「ねらって打つ」のとき）。「タイミング」が広いと、早くてもおそくても前に飛びます。</p>
     </Sheet>
   );
 }

@@ -320,7 +320,8 @@
   color: #fff;
 }
 
-.roles i {
+.roles i,
+.shelf button > i {
   position: absolute;
   top: -5px;
   right: -3px;
@@ -562,6 +563,7 @@
 }
 
 .shelf button {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -611,6 +613,13 @@
 
 .shelf button[data-first] svg {
   color: var(--yellow-deep);
+}
+
+/* 長い名前のバットは、2行に */
+.shelf:not([data-four]) .shelfBat + span b {
+  line-height: 1.15;
+  text-wrap: balance;
+  white-space: normal;
 }
 
 /* 4つのときは、絵を上・字を下にして、1だんにおさめる */
@@ -2496,6 +2505,23 @@
   color: var(--ink-soft);
 }
 
+.batText .trait,
+.batText .fresh {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 8px 2px;
+  border-radius: 99px;
+  background: #dcefe4;
+  color: var(--green-deep);
+  font-size: 11.5px;
+  font-style: normal;
+  vertical-align: 2px;
+}
+
+.batText .fresh {
+  background: var(--yellow);
+}
+
 .using {
   position: absolute;
   top: 6px;
@@ -2509,10 +2535,16 @@
 }
 
 .meters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px 11px;
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  gap: 2px 14px;
   margin-top: 2px;
+}
+
+@media (min-width: 640px) {
+  .meters {
+    grid-template-columns: repeat(4, max-content);
+  }
 }
 
 .meter {

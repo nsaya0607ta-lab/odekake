@@ -61,6 +61,14 @@ const RINGS: Record<BatSpec["sound"], { pitch: number; ring: number; long: numbe
   bread: { pitch: 1900, ring: 0.34, long: 0.7 },
   daikon: { pitch: 1740, ring: 0.34, long: 0.7 },
   negi: { pitch: 2460, ring: 0.4, long: 0.8 },
+  bamboo: { pitch: 2210, ring: 0.7, long: 1.2 },
+  roll: { pitch: 1680, ring: 0.26, long: 0.6 },
+  board: { pitch: 2380, ring: 0.6, long: 1 },
+  paper: { pitch: 2040, ring: 0.26, long: 0.5 },
+  ice: { pitch: 2840, ring: 0.72, long: 1.3 },
+  rocket: { pitch: 1720, ring: 0.95, long: 1.9 },
+  spring: { pitch: 2120, ring: 0.55, long: 1.3 },
+  star: { pitch: 2640, ring: 0.8, long: 2.2 },
 };
 /** 「ーン」とのこる音：高さ（倍）・大きさ・長さ（倍）。1.5倍・2.5倍は、きれいにひびき合う高さ */
 const KEEN = [[1, 1, 1], [1.5, 0.6, 0.8], [2.5, 0.3, 0.45]] as const;
@@ -505,6 +513,28 @@ export class BattingAudio {
     } else if (sound === "negi") {
       this.puff(2400, 1200, 0.07, 0.55 * v, { q: 0.7, echo: wet });
       this.tone(520, 1150, 0.09, 0.26 * v, { echo: wet });
+    } else if (sound === "bamboo") {
+      this.ring([[940, 1, 0.13], [1570, 0.8, 0.1], [2420, 0.4, 0.06]], 0.32 * v, wet * 0.7);
+    } else if (sound === "roll") {
+      this.tone(190, 84, 0.18, 0.62 * v, { echo: wet * 0.5 });
+      this.puff(620, 240, 0.14, 0.46 * v, { q: 0.8 });
+    } else if (sound === "board") {
+      this.ring([[1460, 1, 0.17], [2340, 0.55, 0.11]], 0.34 * v, wet * 0.8);
+    } else if (sound === "paper") {
+      this.puff(3300, 1500, 0.05, 0.8 * v, { q: 0.6, echo: wet });
+      this.puff(1900, 800, 0.12, 0.4 * v, { q: 0.8, delay: 0.012, echo: wet });
+    } else if (sound === "ice") {
+      this.ring([[3140, 1, 0.24], [4710, 0.5, 0.15]], 0.18 * v, wet);
+      for (let i = 0; i < 4; i += 1) this.tone(3600 + i * 520, 3500 + i * 520, 0.09, 0.05 * v * clear, { delay: 0.06 + i * 0.035, echo: 0.4 });
+    } else if (sound === "rocket") {
+      // ドカーン、のあとに、シューッと飛んでいく
+      this.tone(110, 30, 0.5, 0.5 * v);
+      this.puff(820, 150, 0.42, 0.5 * v, { q: 0.5, type: "lowpass", echo: wet * 0.5 });
+      if (clear > 0.3) this.puff(520, 3400, 0.7, 0.2 * v * clear, { q: 1.1, delay: 0.09, attack: 0.16, echo: 0.3 });
+    } else if (sound === "spring") {
+      for (let i = 0; i < 5; i += 1) this.tone(i % 2 ? 430 - i * 28 : 210, i % 2 ? 210 : 400 - i * 28, 0.085, (0.3 - i * 0.045) * v, { type: "triangle", delay: 0.012 + i * 0.075, echo: wet * 0.6 });
+    } else if (sound === "star") {
+      for (let i = 0; i < 6; i += 1) this.tone(mtof(93 - [0, 2, 5, 7, 9, 12][i]!), mtof(93 - [0, 2, 5, 7, 9, 12][i]!), 0.8, 0.05 * v * clear, { delay: 0.04 + i * 0.05, echo: 0.55 });
     } else if (sound === "wood") {
       this.ring([[792, 1, 0.09], [1310, 0.7, 0.07]], 0.3 * v, wet * 0.6);
     }

@@ -7,7 +7,7 @@ import { CAGES, cageOf, cagePitches, dailyOf, DERBY_MEDALS, derbyPitch, derbyWin
 import { boardOf } from "@/lib/games/batting/friends";
 import { teamOf } from "@/lib/games/batting/pitching/teams";
 import { DERBY_OUTS, DERBY_OUTS_EASY, GAME_BALLS, targetOf } from "@/lib/games/batting/config";
-import { countHomers, dailyStreak, emptySave, oldSaveKey, parseSave, recordGame, saveKey, shownMedal, stampsFor, stringifySave, sumPoints, type GameMode, type Medal, type SaveData } from "@/lib/games/batting/progress";
+import { countHomers, dailyStreak, emptySave, freshBats, oldSaveKey, parseSave, recordGame, saveKey, seeBats, shownMedal, stampsFor, stringifySave, sumPoints, type GameMode, type Medal, type SaveData } from "@/lib/games/batting/progress";
 import { formatPoints } from "@/lib/games/batting/score";
 import type { SwingId } from "@/lib/games/batting/swings";
 import type { BallResult, BatId } from "@/lib/games/batting/types";
@@ -414,6 +414,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
   };
 
   const closeSheet = useCallback(() => setSheet(null), []);
+  const seeShelf = useCallback(() => update(seeBats), [update]);
   const ding = useCallback(() => audio.current?.tap(), []);
   const openSheet = (next: SheetId) => {
     ding();
@@ -531,6 +532,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
         <BatSheet
           save={save}
           pictures={pictures}
+          onSeen={seeShelf}
           onClose={closeSheet}
           onPick={(bat) => {
             audio.current?.hit(batOf(bat).sound, 0.95, false);
@@ -587,6 +589,7 @@ function Lobby({ save, mode, today, ready, pictures, friends, role, duel, onRole
   const row = useRef<HTMLDivElement>(null);
   const daily = useMemo(() => dailyOf(today, GAME_BALLS), [today]);
   const bat = batOf(save.bat);
+  const fresh = freshBats(save).length > 0;
   const streak = dailyStreak(save, today);
   const rank = myRank(friends.book, boardOf(mode, save.cage));
   const nextDerby = (DERBY_MEDALS as readonly number[])[shownMedal(save, "derby")];
@@ -686,7 +689,8 @@ function Lobby({ save, mode, today, ready, pictures, friends, role, duel, onRole
             <p className={styles.lead}>{mode === "cage" ? cageOf(save.cage).lead : mode === "derby" ? "花火がよく見える、夏まつりの夜に" : "何回でも遊べます。いちばんいい点がのこります"}</p>
 
             <div className={styles.shelf} data-four>
-              <button type="button" onClick={() => onSheet("bats")}>
+              <button type="button" onClick={() => onSheet("bats")} data-new={fresh || undefined}>
+                {fresh ? <i>NEW</i> : null}
                 <span className={styles.shelfBat}><BatPicture id={bat.id} pictures={pictures} /></span>
                 <span>
                   <small>バット</small>

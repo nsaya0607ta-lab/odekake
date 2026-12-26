@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { BAT_TILT } from "@/lib/games/batting/config";
 import type { Hand } from "@/lib/games/batting/types";
-import { batGeometry, batMaterial, SWEET } from "./bat-view";
+import { batGeometry, batMaterial, SWEET } from "./bat-shapes";
 import { Figure } from "./figure";
 import { hitting, mix, pose, running, type Pose } from "./poses3d";
 
