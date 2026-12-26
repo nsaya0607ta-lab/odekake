@@ -1,0 +1,54 @@
+/**
+ * 投球：マシンのうでをはなれてから、ホームベースの上を通りすぎるまで
+ * =============================================================
+ * 球の場所は「はなれてからの時間」だけで決まる式なので、いつでも・何度でも同じ場所が出る。
+ */
+import { GRAVITY, PACE, RELEASE, ZONE } from "./config";
+import type { Pitch, PitchKind, Vec } from "./types";
+
+type KindSpec = {
+  name: string;
+  /** まっすぐとくらべて、ホームベースまでにどれだけ曲がるか（m。右・上がプラス） */
+  bx: number;
+  by: number;
+  /** 曲がりはじめるおそさ（2 はずっと同じように、3 をこえると手もとで急に） */
+  late: number;
+  /** 重力で落ちるぶんを、回転がどれだけ持ち上げるか（0〜1） */
+  lift: number;
+  /** 球のまわる向き（見た目だけ）と、1秒に何回 */
+  spin: [number, number, number];
+};
+
+export const PITCH_KINDS: Record<PitchKind, KindSpec> = {
+  straight: { name: "ストレート", bx: 0, by: 0, late: 2, lift: 0.42, spin: [-1, 0, 0] },
+  slow: { name: "山なり", bx: 0, by: 0, late: 2, lift: 0.1, spin: [-0.4, 0, 0] },
+  curve: { name: "カーブ", bx: 0.3, by: -0.42, late: 2.3, lift: 0.1, spin: [1, 0.6, 0] },
+  slider: { name: "スライダー", bx: 0.44, by: -0.08, late: 2.8, lift: 0.3, spin: [0.2, 1, 0.3] },
+  fork: { name: "フォーク", bx: 0, by: -0.5, late: 3.6, lift: 0.35, spin: [-0.25, 0, 0] },
+  shoot: { name: "シュート", bx: -0.38, by: -0.12, late: 2.8, lift: 0.35, spin: [-0.5, -1, 0] },
+  change: { name: "チェンジアップ", bx: -0.12, by: -0.2, late: 2.6, lift: 0.3, spin: [-0.5, -0.2, 0] },
+};
+
+/** ほんものの速さで、ホームベースに届くまでの秒数 */
+const realTime = (speed: number): number => -RELEASE.z / ((speed / 3.6) * 0.95);
+
+/** 画面の中で、はなれてからホームベースの上に来るまでの秒数 */
+export const pitchTime = (p: Pick<Pitch, "speed">): number => realTime(p.speed) * PACE;
+
+/** はなれてから t 秒の、球の場所。ホームベースを過ぎても、そのまま進む */
+export function pitchAt(p: Pitch, t: number, out: Vec = { x: 0, y: 0, z: 0 }): Vec {
+  const k = PITCH_KINDS[p.kind];
+  const u = t / pitchTime(p);
+  const real = realTime(p.speed);
+  const drop = -0.5 * GRAVITY * real * real * (1 - k.lift);
+  const bend = u ** k.late;
+  // まっすぐの線＋重力で落ちるぶん＋曲がるぶん。ちょうど u = 1 で、ねらった場所を通る
+  out.x = RELEASE.x + (p.x - k.bx - RELEASE.x) * u + k.bx * bend;
+  out.y = Math.max(0.05, RELEASE.y + (p.y - k.by - drop - RELEASE.y) * u + drop * u * u + k.by * bend);
+  // 空気で少しおそくなる
+  out.z = RELEASE.z * (1 - u * (1.05 - 0.05 * u));
+  return out;
+}
+
+/** ストライクゾーンの中か（すこし大きめに見る） */
+export const inZone = (p: Pitch): boolean => Math.abs(p.x) <= ZONE.x + 0.04 && p.y >= ZONE.low - 0.04 && p.y <= ZONE.high + 0.04;

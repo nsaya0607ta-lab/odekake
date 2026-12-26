@@ -1,0 +1,341 @@
+#!/usr/bin/env node
+/**
+ * わんこバッティングセンターの道具箱（確かめ・バランス）
+ * =============================================================
+ * 本番と同じ計算（src/lib/games/batting/*.ts）を、Node でそのまま動かす。
+ *
+ *   node scripts/batting.mjs verify            … 決まりごとを確かめる（数字を変えたら必ず）
+ *   node scripts/batting.mjs bots [人数(120)] [auto|self] … 手がぶれるボットに遊ばせて、打席ごとの点・ホームランの数・メダルのわりあいを出す
+ *   node scripts/batting.mjs map               … タイミングと高さごとの、飛距離の表
+ *   node scripts/batting.mjs targets [バットのid…] … それぞれの的に、どんなスイングで当たるか
+ *
+ * Node 22.18 以上（TypeScript の型をそのまま外して読み込める版）が必要。
+ */
+import { register } from "node:module";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const loader = `
+import { existsSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import path from "node:path";
+const SRC = ${JSON.stringify(path.join(ROOT, "src"))};
+export async function resolve(specifier, context, next) {
+  let spec = specifier;
+  if (spec.startsWith("@/")) spec = pathToFileURL(path.join(SRC, spec.slice(2))).href;
+  const rel = spec.startsWith("./") || spec.startsWith("../");
+  const file = spec.startsWith("file://");
+  if ((rel || file) && !path.extname(spec) && context.parentURL) {
+    const base = file ? fileURLToPath(spec) : path.resolve(path.dirname(fileURLToPath(context.parentURL)), spec);
+    for (const ext of [".ts", ".tsx", "/index.ts"]) if (existsSync(base + ext)) return { ...(await next(pathToFileURL(base + ext).href, context)), format: "module-typescript" };
+  }
+  const found = await next(spec, context);
+  return found.url.endsWith(".ts") ? { ...found, format: "module-typescript" } : found;
+}`;
+register(`data:text/javascript,${encodeURIComponent(loader)}`);
+
+const load = (name) => import(pathToFileURL(path.join(ROOT, "src/lib/games/batting", name)).href);
+const C = await load("config.ts");
+const P = await load("pitch.ts");
+const K = await load("contact.ts");
+const F = await load("flight.ts");
+const G = await load("cages.ts");
+const S = await load("score.ts");
+const B = await load("bats.ts");
+const R = await load("progress.ts");
+
+const [cmd = "verify", ...args] = process.argv.slice(2);
+const bat = B.batOf("wood");
+
+const gauss = (rng) => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
+
+function swing(pitch, err, { mode = "auto", aim = { x: 0, y: 0 }, window = 1, bat: b = bat, hand = "right", wind = { x: 0, z: 0 }, clock = 0 } = {}) {
+  const contact = K.meet({ pitch, err, mode, aim, hand, bat: b, window });
+  if (!contact) return null;
+  const from = P.pitchAt(pitch, P.pitchTime(pitch) + err);
+  from.z = Math.min(0.45, from.z);
+  return { contact, flight: F.fly(contact.launch, from, { wind, clock }) };
+}
+
+/** 腕前：タイミングのぶれ（秒）・くせ・ミートのぶれ（m） */
+const SKILLS = {
+  はじめて: { sd: 0.05, bias: 0.012, aim: 0.05, pass: 0.03 },
+  ふつう: { sd: 0.032, bias: 0.004, aim: 0.034, pass: 0.01 },
+  じょうず: { sd: 0.021, bias: 0, aim: 0.022, pass: 0 },
+  名人: { sd: 0.013, bias: 0, aim: 0.013, pass: 0 },
+};
+
+/** 速い球・曲がる球ほど、ぶれる */
+const wobble = (pitch) => (0.82 + 0.18 * (pitch.speed / 100)) * (["straight", "slow"].includes(pitch.kind) ? 1 : 1.18);
+
+function playPitch(pitch, skill, rng, opts) {
+  if (rng() < skill.pass) return null;
+  const err = skill.bias + gauss(rng) * skill.sd * wobble(pitch);
+  const bend = ["straight", "slow"].includes(pitch.kind) ? 1 : 1.35;
+  const aim = { x: pitch.x + gauss(rng) * skill.aim * 1.3 * bend, y: pitch.y - C.BEST_DY * (skill.aim < 0.03 ? 1 : 0.5) + gauss(rng) * skill.aim * bend };
+  return { err, out: swing(pitch, err, { ...opts, aim, clock: rng() * 100 }) };
+}
+
+function playGame(pitches, window, skill, rng, opts) {
+  let streak = 0;
+  const results = [];
+  for (const pitch of pitches) {
+    const p = playPitch(pitch, skill, rng, { ...opts, window });
+    const scored = p?.out ? S.scoreHit(pitch, p.out.contact, p.out.flight, p.err, streak, opts.mode ?? "auto") : S.scoreMiss(pitch, p?.err ?? null);
+    streak = scored.streak;
+    results.push(scored.result);
+  }
+  return results;
+}
+
+const mean = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
+const pct = (v) => `${Math.round(v * 100)}%`.padStart(4);
+
+/* ---------- 決まりごとの確かめ ---------- */
+
+function verify() {
+  let checks = 0;
+  const bad = [];
+  const ok = (cond, text) => {
+    checks += 1;
+    if (!cond && bad.length < 40) bad.push(text);
+  };
+  const near = (a, b, d = 1e-6) => Math.abs(a - b) <= d;
+  const kinds = Object.keys(P.PITCH_KINDS);
+  const part = (name, run) => {
+    const before = [checks, bad.length, Date.now()];
+    run();
+    console.log(`${bad.length === before[1] ? "○" : "×"} ${name}（${checks - before[0]}こ・${((Date.now() - before[2]) / 1000).toFixed(1)}秒）`);
+  };
+
+  part("投球：どの球も、ねらった場所を、決まった時間に通る", () => {
+    for (const kind of kinds) for (const speed of [60, 80, 110, 158]) for (const x of [-0.25, 0, 0.25]) for (const y of [0.45, 0.77, 1.1]) {
+      const p = { kind, speed, x, y, gold: false };
+      const at = P.pitchAt(p, P.pitchTime(p));
+      ok(near(at.x, x) && near(at.y, y) && near(at.z, 0), `${kind} ${speed}km/h が (${x}, ${y}) を通らない`);
+      const first = P.pitchAt(p, 0);
+      ok(near(first.x, C.RELEASE.x) && near(first.y, C.RELEASE.y) && near(first.z, C.RELEASE.z), `${kind} がマシンの口から出ていない`);
+      let z = -99;
+      for (let i = 0; i <= 40; i += 1) {
+        const q = P.pitchAt(p, (P.pitchTime(p) * i) / 36);
+        ok(q.z > z && q.y >= 0.05 - 1e-9, `${kind} ${speed}km/h が、とちゅうで もどる・地面にもぐる`);
+        z = q.z;
+      }
+    }
+  });
+
+  part("当たり：早い・おそいで向きが変わり、ずれるほど弱くなる。左打ちは鏡うつし", () => {
+    for (const b of B.BATS) for (const cage of G.CAGES) {
+      const w = K.fairWindow(cage.window, b);
+      const pitch = { kind: "straight", speed: cage.speed[1], x: 0.08, y: 0.8, gold: false };
+      const hit = (n, more = {}) => K.meet({ pitch, err: n * w, mode: "auto", aim: { x: 0, y: 0 }, hand: "right", bat: b, window: cage.window, ...more });
+      ok(hit(C.TOUCH_RATIO + 0.01) === null && hit(-C.TOUCH_RATIO - 0.01) === null, `${b.name}：大きくずれても空振りにならない`);
+      ok(hit(0).just && !hit(0.4).just, `${b.name}：ジャストの判定がおかしい`);
+      for (let i = 1; i <= 16; i += 1) {
+        const n = i / 10;
+        ok(hit(n).launch.ev < hit(n - 0.1).launch.ev + 1e-9 && hit(-n).launch.ev < hit(-n + 0.1).launch.ev + 1e-9, `${b.name}：ずれ ${n} のほうが強い`);
+        ok(hit(-n).launch.spray < 0 && hit(n).launch.spray > 0, `${b.name}：早い・おそいの向きが逆`);
+        ok(hit(-n).launch.la > hit(n).launch.la, `${b.name}：早いほど上がるはず`);
+        ok(Math.abs(hit(n).launch.spray) > C.FAIR_DEG === n > 1, `${b.name}：ずれ ${n} のフェア・ファウルがおかしい`);
+      }
+      for (const mode of ["auto", "self"]) for (const n of [-0.7, -0.2, 0, 0.3, 0.9]) for (const [ax, ay] of [[0, 0.02], [0.08, -0.04], [-0.1, 0.05]]) {
+        const base = { err: n * w, mode, bat: b, window: cage.window };
+        const r = K.meet({ ...base, hand: "right", pitch, aim: { x: pitch.x + ax, y: pitch.y + ay } });
+        const l = K.meet({ ...base, hand: "left", pitch: { ...pitch, x: -pitch.x }, aim: { x: -pitch.x - ax, y: pitch.y + ay } });
+        ok((r === null) === (l === null) && (!r || (near(r.launch.ev, l.launch.ev) && near(r.launch.la, l.launch.la) && near(r.launch.spray, -l.launch.spray))), `${b.name}：左打ちが鏡うつしになっていない`);
+      }
+    }
+  });
+
+  part("打球：かならず終わり、記録のつじつまが合う", () => {
+    const rng = G.createRng(20261225);
+    const count = Number(args[0]) || 2400;
+    const seen = { homer: 0, caught: 0, foul: 0, target: 0 };
+    for (let i = 0; i < count; i += 1) {
+      const l = { ev: 20 + rng() * 175, la: -38 + rng() * 116, spray: -75 + rng() * 150, spin: -2200 + rng() * 6400, side: -1350 + rng() * 2700 };
+      const from = { x: -0.3 + rng() * 0.6, y: 0.3 + rng() * 0.9, z: -0.6 + rng() };
+      const world = { wind: { x: -5 + rng() * 10, z: -5 + rng() * 10 }, clock: rng() * 500 };
+      const f = F.fly(l, from, world);
+      const tag = `打球 ${JSON.stringify(l)}`;
+      ok([f.carry, f.time, f.apex, f.land.x, f.land.z, f.land.t].every(Number.isFinite) && f.xs.subarray(0, f.n).every(Number.isFinite) && f.ys.subarray(0, f.n).every(Number.isFinite) && f.zs.subarray(0, f.n).every(Number.isFinite), `${tag}：数がこわれた`);
+      ok(f.n > 1 && f.time > 0 && f.time < 20 && f.carry >= 0 && f.carry < 220, `${tag}：終わらない・飛びすぎ（${f.time}秒 ${f.carry}m）`);
+      let low = 9;
+      for (let k = 0; k < f.n; k += 1) low = Math.min(low, f.ys[k]);
+      ok(low > -0.05, `${tag}：地面にもぐる（${low}）`);
+      ok(!f.homer || (f.fair && !f.caught), `${tag}：ファウルや捕ったのにホームラン`);
+      if (f.homer) ok(Math.hypot(f.land.x, f.land.z) > C.fenceAt(Math.atan2(f.land.x, -f.land.z)) - 1.5, `${tag}：柵の手前なのにホームラン`);
+      ok(new Set(f.hits).size === f.hits.length, `${tag}：同じ的に2回`);
+      ok(f.events.every((e, k) => k === 0 || e.t >= f.events[k - 1].t - 1e-9), `${tag}：できごとの順番`);
+      if (i % 12 === 0) {
+        const g = F.fly(l, from, world);
+        ok(g.carry === f.carry && g.n === f.n && g.xs[g.n - 1] === f.xs[f.n - 1] && g.hits.join() === f.hits.join(), `${tag}：2回めの答えがちがう`);
+      }
+      seen.homer += f.homer;
+      seen.caught += f.caught;
+      seen.foul += !f.fair;
+      seen.target += f.hits.length > 0;
+    }
+    for (const [k, v] of Object.entries(seen)) ok(v > 0, `${k} が1回もない`);
+  });
+
+  part("的：はじめからある木のバットで、9つぜんぶに当てられる。スタンプの距離にもとどく", () => {
+    const left = new Set(C.TARGETS.map((t) => t.id));
+    let far = 0;
+    const TRY = 34;
+    search: for (const speed of [110, 70, 150]) for (const y of [0.77, 0.64, 0.9, 0.5, 1.04]) for (let i = -TRY; i <= TRY; i += 1) for (let c = 0; c < 3; c += 1) {
+      const r = swing({ kind: "straight", speed, x: 0, y, gold: false }, (i / TRY) * 0.5 * C.FAIR_WINDOW, { clock: c * 5.7 + i });
+      for (const id of r.flight.hits) left.delete(id);
+      if (!left.size) break search;
+    }
+    ok(left.size === 0, `木のバットで当てられない的：${[...left].join("・")}`);
+    const best = (id) => {
+      far = 0;
+      for (const y of [0.74, 0.77, 0.8, 0.83, 0.86]) far = Math.max(far, swing({ kind: "straight", speed: 156, x: 0, y, gold: false }, 0, { bat: B.batOf(id) }).flight.carry);
+      return far;
+    };
+    ok(best("wood") >= 130, `木のバットで130mにとどかない（${far.toFixed(1)}m）`);
+    ok(best("kanabo") >= 140, `鬼の金棒で140mにとどかない（${far.toFixed(1)}m）`);
+  });
+
+  part("配球：同じたねなら同じ球。金のボールは決まった球に来る", () => {
+    for (const cage of G.CAGES) {
+      ok(cage.medals[0] < cage.medals[1] && cage.medals[1] < cage.medals[2], `${cage.name}：メダルの順番`);
+      for (let seed = 1; seed <= 60; seed += 1) {
+        const a = G.cagePitches(cage, seed, C.GAME_BALLS);
+        ok(JSON.stringify(a) === JSON.stringify(G.cagePitches(cage, seed, C.GAME_BALLS)), `${cage.name}：配球が毎回ちがう`);
+        ok(a.length === C.GAME_BALLS && a.every((p, i) => p.gold === C.GOLD_BALLS.includes(i + 1)), `${cage.name}：金のボールの場所`);
+        ok(a.every((p) => Math.abs(p.x) <= C.ZONE.x + 0.03 && p.y > 0.35 && p.y < 1.1 && p.speed <= cage.speed[1]), `${cage.name}：球がはずれすぎ`);
+      }
+    }
+    const days = Array.from({ length: 120 }, (_, i) => new Date(Date.UTC(2026, 11, 25 + i)).toISOString().slice(0, 10));
+    ok(new Set(days.map((d) => G.dailyOf(d, 20).cage.id)).size === G.CAGES.length, "きょうの20球に、出てこない打席がある");
+    ok(days.every((d) => JSON.stringify(G.dailyOf(d, 20)) === JSON.stringify(G.dailyOf(d, 20))), "きょうの20球が毎回ちがう");
+    ok(new Set(days.map((d) => JSON.stringify(G.dailyOf(d, 20).pitches))).size === days.length, "ちがう日に同じ配球");
+    let slow = 0;
+    for (let h = 0; h <= 60; h += 1) {
+      const top = Math.max(...Array.from({ length: 40 }, (_, i) => G.derbyPitch(3, i, h).speed));
+      ok(top <= 150 && top >= slow - 4, `ダービー：${h}本めの速さがおかしい（${top}）`);
+      slow = Math.max(slow, top);
+      ok(G.derbyWindow(h + 1) <= G.derbyWindow(h) && G.derbyWindow(h) >= 0.88, "ダービー：タイミングの広さ");
+    }
+  });
+
+  part("点と記録：書いて読んでも同じ。こわれた記録は捨てる", () => {
+    ok(new Set(R.STAMPS.map((s) => s.id)).size === R.STAMPS.length, "スタンプの id が重なっている");
+    ok(B.BATS.every((b, i) => i === 0 || b.need > B.BATS[i - 1].need) && B.BATS.at(-1).need <= R.STAMPS.length && B.BATS[0].need === 0, "バットのひらく順番");
+    const rng = G.createRng(77);
+    let save = R.emptySave();
+    const days = Array.from({ length: 70 }, (_, i) => new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10));
+    for (let i = 0; i < 70; i += 1) {
+      const cage = G.CAGES[i % 6];
+      const mode = i % 3 === 0 ? "daily" : i % 7 === 0 ? "derby" : "cage";
+      const balls = playGame(G.cagePitches(cage, i + 1, 8), cage.window, SKILLS.じょうず, rng, { mode: i % 2 ? "self" : "auto" });
+      ok(balls.every((b) => b.points >= 0 && b.points % 10 === 0 && b.streak >= 1 && b.streak <= 2 && (b.kind === "foul" || b.kind === "miss" || b.kind === "take" || b.points >= S.POINTS.least)), "点がおかしい");
+      const old = save;
+      const r = R.recordGame(save, { mode, cage: cage.id, date: days[i], balls });
+      ok(old.stamps.every((id) => r.save.stamps.includes(id)), "スタンプがへった");
+      ok(r.newStamps.length === r.save.stamps.length - old.stamps.length, "新しいスタンプの数が合わない");
+      for (const c of G.CAGES) ok((r.save.cages[c.id]?.score ?? 0) >= (old.cages[c.id]?.score ?? 0), "ベストが下がった");
+      save = r.save;
+      ok(JSON.stringify(R.parseSave(R.stringifySave(save))) === JSON.stringify({ ...save, daily: Object.fromEntries(Object.entries(save.daily).slice(-60)) }), `${i}回めの記録が、読みもどすと変わる`);
+    }
+    for (const text of [null, "", "{", "[]", "1", "null", '"x"', '{"v":2}', '{"v":1,"cages":[],"derby":3,"daily":{"x":1},"stamps":{"a":1},"total":null,"bat":"gold","cage":"zzz","hand":3}', '{"v":1,"cages":{"c70":{"score":null,"plays":-1}},"stamps":["f-first","なぞ","f-first"],"bat":"kanabo"}']) {
+      const p = R.parseSave(text);
+      ok(p.v === 1 && p.bat === "wood" && p.cage === "c70" && p.hand === "right" && p.stamps.length <= 1 && Object.keys(p.cages).length === 0 && p.derby === null, `こわれた記録がのこった：${text}`);
+    }
+    const full = { ...R.emptySave(), stamps: R.STAMPS.map((s) => s.id), bat: "gold" };
+    ok(R.parseSave(R.stringifySave(full)).bat === "gold" && B.BATS.every((b) => R.hasBat(full, b)), "スタンプをぜんぶ集めても、バットがひらかない");
+    const three = { ...R.emptySave(), daily: { "2026-12-30": 1, "2026-12-31": 1, "2027-01-01": 1 } };
+    ok(R.dailyStreak(three, "2027-01-01") === 3 && R.dailyStreak(three, "2027-01-02") === 3 && R.dailyStreak(three, "2027-01-03") === 0, "つづけての日数");
+  });
+
+  if (bad.length) {
+    console.error(`\n× ${bad.length}こ だめだった`);
+    for (const b of bad) console.error("  ・" + b);
+    process.exit(1);
+  }
+  console.log(`\nぜんぶ通った（${checks}こ）`);
+}
+
+if (cmd === "verify") {
+  verify();
+} else if (cmd === "map") {
+  for (const speed of [70, 110, 150]) {
+    console.log(`\n球速 ${speed}（おまかせ・ど真ん中・木のバット）。上から、ずれ ÷ ファウルまで の割合`);
+    for (const n of [-1, -0.8, -0.6, -0.4, -0.3, -0.2, -0.1, 0, 0.1, 0.2, 0.3, 0.4, 0.6, 0.8, 1]) {
+      const cells = [0.55, 0.65, 0.77, 0.9, 1.02].map((y) => {
+        const r = swing({ kind: "straight", speed, x: 0, y, gold: false }, n * C.FAIR_WINDOW);
+        return `${r.contact.launch.ev.toFixed(0)}km ${r.contact.launch.la.toFixed(0)}° ${r.flight.carry.toFixed(0)}m${r.flight.homer ? "HR" : r.flight.caught ? "犬" : "  "}${r.flight.hits.length ? "*" : " "}`.padEnd(20);
+      });
+      console.log(String(n).padStart(5), cells.join(""));
+    }
+  }
+} else if (cmd === "bots") {
+  const people = Number(args[0]) || 120;
+  const modes = args[1] ? [args[1]] : ["auto", "self"];
+  for (const mode of modes) {
+    console.log(`\n== ${mode === "auto" ? "おまかせ" : "じぶんでねらう"} ==`);
+    for (const cage of G.CAGES) {
+      for (const [name, skill] of Object.entries(SKILLS)) {
+        const rng = G.createRng(G.hashText(cage.id + name + mode));
+        const games = Array.from({ length: people }, (_, i) => playGame(G.cagePitches(cage, i * 7919 + 1, C.GAME_BALLS), cage.window, skill, rng, { mode }));
+        const totals = games.map((g) => g.reduce((s, r) => s + r.points, 0)).sort((a, b) => a - b);
+        const rate = (kind) => mean(games.map((g) => g.filter((r) => r.kind === kind).length));
+        const medal = cage.medals.map((m) => pct(totals.filter((t) => t >= m).length / people));
+        const q = (k) => String(totals[Math.floor(people * k)]).padStart(6);
+        console.log(`${cage.label.padEnd(4)} ${name.padEnd(4, "　")} 平均${String(Math.round(mean(totals))).padStart(6)} 中央${q(0.5)} 上10%${q(0.9)} | HR ${rate("homer").toFixed(1).padStart(4)} 長打${rate("long").toFixed(1).padStart(4)} ヒット${rate("hit").toFixed(1).padStart(4)} フライ${rate("fly").toFixed(1)} ゴロ${rate("ground").toFixed(1)} ファウル${rate("foul").toFixed(1).padStart(4)} 空振り${rate("miss").toFixed(1).padStart(4)} | 的${mean(games.map((g) => g.reduce((s, r) => s + r.hits.length, 0))).toFixed(1)} 最長${Math.max(...games.flat().map((r) => r.carry)).toFixed(0)}m メダル${medal.join("")}`);
+      }
+    }
+  }
+  console.log("\n== バットのちがい（ふつうの腕前・110km/h） ==");
+  for (const b of B.BATS) {
+    const row = modes.map((mode) => {
+      const rng = G.createRng(5);
+      const cage = G.cageOf("c110");
+      return Math.round(mean(Array.from({ length: people }, (_, i) => playGame(G.cagePitches(cage, i + 1, C.GAME_BALLS), cage.window, SKILLS.ふつう, rng, { mode, bat: b }).reduce((s, r) => s + r.points, 0))));
+    });
+    console.log(b.name.padEnd(8, "　"), modes.map((m, i) => `${m} ${row[i]}`).join("  "));
+  }
+  console.log("\n== ホームランダービー ==");
+  for (const mode of modes) for (const [name, skill] of Object.entries(SKILLS)) {
+    const rng = G.createRng(9);
+    const out = Array.from({ length: people }, (_, g) => {
+      let homers = 0;
+      let outs = 0;
+      let i = 0;
+      while (outs < C.DERBY_OUTS && i < 400) {
+        const pitch = G.derbyPitch(g, i++, homers);
+        const p = playPitch(pitch, skill, rng, { mode, window: G.derbyWindow(homers) });
+        if (p?.out?.flight.homer) homers += 1;
+        else outs += 1;
+      }
+      return homers;
+    }).sort((a, b) => a - b);
+    console.log(mode, name, `平均${mean(out).toFixed(1)}本 中央${out[Math.floor(people / 2)]} 上10%${out[Math.floor(people * 0.9)]} 最高${out.at(-1)}`);
+  }
+} else if (cmd === "targets") {
+  // ほんとうのスイング（おまかせ）だけで、的に当たるか。ずれと球の高さをぜんぶためす
+  const TRY = 34;
+  for (const name of args.length ? args : ["wood", "kanabo"]) {
+    const b = B.batOf(name);
+    const found = Object.fromEntries(C.TARGETS.map((t) => [t.id, { hit: 0, from: 9, to: -9 }]));
+    let all = 0;
+    for (const speed of [70, 110, 150]) for (let i = -TRY; i <= TRY; i += 1) for (const y of [0.5, 0.64, 0.77, 0.9, 1.04]) for (let c = 0; c < 4; c += 1) {
+      const n = (i / TRY) * 0.99;
+      const r = swing({ kind: "straight", speed, x: 0, y, gold: false }, n * K.fairWindow(1, b), { bat: b, clock: c * 5.7 + i });
+      all += 1;
+      for (const id of r.flight.hits) {
+        const f = found[id];
+        f.hit += 1;
+        f.from = Math.min(f.from, n);
+        f.to = Math.max(f.to, n);
+      }
+    }
+    console.log(`\n${b.name}（フェアの打球 ${all}本のうち）`);
+    for (const t of C.TARGETS) {
+      const f = found[t.id];
+      console.log(t.name.padEnd(12, "　"), `${((f.hit / all) * 100).toFixed(2)}%`.padStart(7), f.hit ? `ずれ ${f.from.toFixed(2)}〜${f.to.toFixed(2)}` : "とどかない");
+    }
+  }
+}

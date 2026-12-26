@@ -1,0 +1,524 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { batOf } from "@/lib/games/batting/bats";
+import { CAGES, cageOf, cagePitches, dailyOf, DERBY_MEDALS, derbyPitch, derbyWindow, type Cage, type CageId, type ThemeId } from "@/lib/games/batting/cages";
+import { DERBY_OUTS, GAME_BALLS, targetOf } from "@/lib/games/batting/config";
+import { dailyStreak, derbyMedal, emptySave, medalOf, parseSave, recordGame, saveKey, STAMPS, stringifySave, type GameMode, type SaveData } from "@/lib/games/batting/progress";
+import { formatPoints } from "@/lib/games/batting/score";
+import type { BallResult, BatId } from "@/lib/games/batting/types";
+import { lockPageScroll } from "@/lib/scroll-lock";
+import { BattingAudio } from "./audio";
+import styles from "./batting.module.css";
+import type { BattingEngine, EngineEvents, Plan } from "./engine";
+import { hitWord, Hud, type HudState } from "./hud";
+import type { DogPictures } from "./poses";
+import { ResultCard, type Finished } from "./result";
+import { BatSheet, HowSheet, SettingsSheet, StampSheet, Volumes } from "./sheets";
+import { BatPicture, Icon, MedalRow, Sheet } from "./ui";
+
+type Screen = "loading" | "lobby" | "play" | "result" | "broken";
+type SheetId = "bats" | "stamps" | "settings" | "how" | "pause" | null;
+
+/** 打席カードの空の色 */
+const SKY: Record<ThemeId, string> = {
+  hiru: "linear-gradient(#3b97e6, #8fd2f7 62%, #dff3fb)",
+  yuyake: "linear-gradient(#5a63b6, #f08f74 58%, #ffd98f)",
+  sakura: "linear-gradient(#86aeee, #f6c9dc 62%, #ffe9ee)",
+  matsuri: "linear-gradient(#131b52, #44398a 58%, #a35f9e)",
+  yuki: "linear-gradient(#34457f, #8593c6 58%, #eedbe4)",
+  hoshi: "linear-gradient(#060c2c, #15306b 60%, #2f7a92)",
+};
+
+const MODES: { id: GameMode; name: string }[] = [
+  { id: "cage", name: "打席" },
+  { id: "derby", name: "ダービー" },
+  { id: "daily", name: "きょうの20球" },
+];
+
+const themeOf = (mode: GameMode, cage: Cage, today: string): ThemeId => (mode === "derby" ? "matsuri" : mode === "daily" ? dailyOf(today, GAME_BALLS).cage.theme : cage.theme);
+const plateOf = (mode: GameMode, cage: Cage): string => (mode === "derby" ? "ダービー" : cage.unit === "km/h" ? `${cage.label}km/h` : cage.label);
+
+function firstHud(plan: Plan, windText: string): HudState {
+  return { title: plan.title, mode: plan.mode, count: plan.count, outs: plan.outs, aim: plan.aim, index: 0, pitch: null, released: false, balls: [], word: null, call: null, shout: null, slip: null, flying: false, windText };
+}
+
+export function BattingGame({ userId, today, dogs }: { userId: string; today: string; dogs: DogPictures }) {
+  const [save, setSave] = useState<SaveData>(emptySave);
+  const [screen, setScreen] = useState<Screen>("loading");
+  const [mode, setMode] = useState<GameMode>("cage");
+  const [sheet, setSheet] = useState<SheetId>(null);
+  const [hud, setHud] = useState<HudState | null>(null);
+  const [finished, setFinished] = useState<Finished | null>(null);
+  const [pictures, setPictures] = useState<Map<BatId, string>>(new Map());
+  const [newcomer, setNewcomer] = useState(false);
+
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const engine = useRef<BattingEngine | null>(null);
+  const audio = useRef<BattingAudio | null>(null);
+  const distance = useRef<HTMLElement | null>(null);
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const planRef = useRef<{ plan: Plan; cage: CageId; windText: string } | null>(null);
+  const eventsRef = useRef<Partial<EngineEvents>>({});
+  const stamp = useRef(0);
+
+  const update = useCallback(
+    (change: (s: SaveData) => SaveData) => {
+      const next = change(saveRef.current);
+      saveRef.current = next;
+      setSave(next);
+      try {
+        window.localStorage.setItem(saveKey(userId), stringifySave(next));
+      } catch {
+        // 保存できない設定でも、今回の遊びはそのまま続けられる
+      }
+    },
+    [userId],
+  );
+
+  const cage = cageOf(save.cage);
+  const theme = themeOf(mode, cage, today);
+  const plate = plateOf(mode, mode === "daily" ? dailyOf(today, GAME_BALLS).cage : cage);
+  const lookRef = useRef({ theme, plate });
+  lookRef.current = { theme, plate };
+
+  /* ---------- 3Dと音の用意 ---------- */
+
+  useEffect(() => {
+    let first = emptySave();
+    try {
+      first = parseSave(window.localStorage.getItem(saveKey(userId)));
+    } catch {
+      // 読めないときは、はじめから
+    }
+    saveRef.current = first;
+    setSave(first);
+    const unlock = lockPageScroll();
+    const sound = new BattingAudio();
+    audio.current = sound;
+    const wake = () => sound.ensure();
+    window.addEventListener("pointerdown", wake);
+    window.addEventListener("keydown", wake);
+    let gone = false;
+    let made: BattingEngine | null = null;
+    const watch = new ResizeObserver(() => made?.resize());
+    void (async () => {
+      try {
+        const [{ BattingEngine: Engine }, { drawBats }] = await Promise.all([import("./engine"), import("./pictures")]);
+        if (gone || !canvas.current) return;
+        const call = <K extends keyof EngineEvents>(name: K) => ((...a: unknown[]) => (eventsRef.current[name] as ((...x: unknown[]) => void) | undefined)?.(...a)) as EngineEvents[K];
+        const font = getComputedStyle(document.documentElement).getPropertyValue("--font-handwritten").trim() || "sans-serif";
+        made = new Engine(canvas.current, {
+          dogs,
+          font,
+          audio: sound,
+          calm: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+          events: { onIntro: call("onIntro"), onReady: call("onReady"), onRelease: call("onRelease"), onSwing: call("onSwing"), onHit: call("onHit"), onDistance: call("onDistance"), onOver: call("onOver"), onTarget: call("onTarget"), onResult: call("onResult"), onClear: call("onClear"), onDone: call("onDone"), onLost: call("onLost") },
+        });
+        engine.current = made;
+        const firstCage = cageOf(first.cage);
+        await made.load(firstCage.theme);
+        if (gone) return;
+        sound.setSong(lookRef.current.theme);
+        made.setTheme(lookRef.current.theme, true);
+        made.setPlate(lookRef.current.plate);
+        made.lobby();
+        watch.observe(canvas.current);
+        setScreen((s) => (s === "loading" ? "lobby" : s));
+        window.setTimeout(() => !gone && setPictures(drawBats()), 60);
+      } catch {
+        if (!gone) setScreen("broken");
+      }
+    })();
+    return () => {
+      gone = true;
+      unlock();
+      watch.disconnect();
+      window.removeEventListener("pointerdown", wake);
+      window.removeEventListener("keydown", wake);
+      made?.destroy();
+      engine.current = null;
+      sound.destroy();
+      audio.current = null;
+    };
+  }, [userId, dogs]);
+
+  // ロビーで打席をえらぶと、景色と曲が変わる
+  useEffect(() => {
+    if (screen !== "lobby") return;
+    engine.current?.setTheme(theme);
+    engine.current?.setPlate(plate);
+    audio.current?.setSong(theme);
+  }, [screen, theme, plate]);
+
+  /* ---------- 遊ぶ ---------- */
+
+  const begin = useCallback((next: { plan: Plan; cage: CageId; windText: string; theme: ThemeId }) => {
+    planRef.current = next;
+    audio.current?.ensure();
+    audio.current?.setPaused(false);
+    audio.current?.setSong(next.theme);
+    engine.current?.setTheme(next.theme, true);
+    setNewcomer(!saveRef.current.seen);
+    setSheet(null);
+    setFinished(null);
+    setHud(firstHud(next.plan, next.windText));
+    setScreen("play");
+    engine.current?.start(next.plan);
+  }, []);
+
+  const start = useCallback(() => {
+    const s = saveRef.current;
+    const seed = Math.floor(Math.random() * 2 ** 32);
+    const common = { aim: s.aim, hand: s.hand, bat: batOf(s.bat) };
+    if (mode === "derby") {
+      begin({ cage: s.cage, windText: "", theme: "matsuri", plan: { ...common, mode, title: "ホームランダービー", plate: "ダービー", count: null, outs: DERBY_OUTS, pitchOf: (i, h) => derbyPitch(seed, i, h), windowOf: derbyWindow, wind: { x: 0, z: 0 }, ring: false, mark: true } });
+      return;
+    }
+    const daily = mode === "daily" ? dailyOf(today, GAME_BALLS) : null;
+    const c = daily?.cage ?? cageOf(s.cage);
+    const pitches = daily?.pitches ?? cagePitches(c, seed, GAME_BALLS);
+    begin({ cage: c.id, windText: daily?.windText ?? "", theme: c.theme, plan: { ...common, mode, title: daily ? "きょうの20球" : c.name, plate: plateOf(mode, c), count: GAME_BALLS, outs: 0, pitchOf: (i) => pitches[i]!, windowOf: () => c.window, wind: daily?.wind ?? { x: 0, z: 0 }, ring: c.level === 1, mark: c.level <= 2 } });
+  }, [begin, mode, today]);
+
+  const toLobby = useCallback(() => {
+    planRef.current = null;
+    setSheet(null);
+    setHud(null);
+    setFinished(null);
+    audio.current?.setPaused(false);
+    engine.current?.setPaused(false);
+    engine.current?.lobby();
+    setScreen("lobby");
+  }, []);
+
+  const pause = useCallback(() => {
+    if (!planRef.current) return;
+    engine.current?.setPaused(true);
+    audio.current?.setPaused(true);
+    setSheet("pause");
+  }, []);
+
+  const resume = useCallback(() => {
+    setSheet(null);
+    audio.current?.setPaused(false);
+    engine.current?.setPaused(false);
+  }, []);
+
+  const finish = useCallback(
+    (balls: BallResult[]) => {
+      const now = planRef.current;
+      if (!now) return;
+      const report = recordGame(saveRef.current, { mode: now.plan.mode, cage: now.cage, date: today, balls });
+      update(() => ({ ...report.save, seen: true }));
+      setFinished((f) => ({ key: (f?.key ?? 0) + 1, mode: now.plan.mode, cage: now.cage, title: now.plan.mode === "derby" ? "ホームランダービー" : now.plan.mode === "daily" ? `きょうの20球（${cageOf(now.cage).name}）` : now.plan.title, aim: now.plan.aim, balls, report }));
+      planRef.current = null;
+      setHud(null);
+      setSheet(null);
+      audio.current?.setPaused(false);
+      engine.current?.setPaused(false);
+      setScreen("result");
+    },
+    [today, update],
+  );
+
+  // エンジンからの知らせ
+  useEffect(() => {
+    const id = () => (stamp.current += 1);
+    const change = (part: Partial<HudState>) => setHud((h) => (h ? { ...h, ...part } : h));
+    eventsRef.current = {
+      onIntro: () => change({ shout: { id: id(), text: "プレイボール！" } }),
+      onReady: (index, pitch) => change({ index, pitch, released: false }),
+      onRelease: () => change({ released: true, shout: null }),
+      onHit: (contact, slip) => {
+        if (distance.current) distance.current.textContent = "0";
+        const bat = planRef.current?.plan.bat;
+        change({ word: bat ? { id: id(), text: hitWord(bat, contact.quality, contact.just), power: contact.just ? 1 : contact.quality * 0.85 } : null, slip: { id: id(), slip }, flying: true });
+      },
+      onDistance: (m) => {
+        if (distance.current) distance.current.textContent = m.toFixed(0);
+      },
+      onOver: () => change({ shout: { id: id(), text: "はいったー！" } }),
+      onTarget: (t) => change({ shout: { id: id(), text: targetOf(t).shout } }),
+      onResult: (result, slip, all) => change({ call: { id: id(), result, slip }, slip: result.err === null ? null : { id: id(), slip }, balls: [...all], flying: false, word: result.kind === "miss" ? { id: id(), text: "ブンッ", power: 0.3 } : null }),
+      onClear: () => change({ word: null, call: null, shout: null, flying: false }),
+      onDone: (balls) => {
+        const mine = planRef.current;
+        change({ shout: { id: id(), text: "おつかれさま！" }, pitch: null });
+        // 待っているあいだに「はじめから」や「打席をえらぶ」を押されたら、その結果は出さない
+        window.setTimeout(() => mine && planRef.current === mine && finish(balls), 900);
+      },
+      onLost: () => setScreen("broken"),
+    };
+  }, [finish]);
+
+  // 画面をはなれたら、自動でひとやすみ
+  useEffect(() => {
+    if (screen !== "play") return;
+    const onHide = () => document.hidden && pause();
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, [screen, pause]);
+
+  useEffect(() => {
+    if (screen !== "play" || sheet) return;
+    const down = (e: KeyboardEvent) => {
+      if (e.key === "Escape" || e.code === "KeyP") {
+        e.preventDefault();
+        pause();
+        return;
+      }
+      // ボタンにいるときの Enter・スペースは、そのボタンのもの
+      if ((e.target as HTMLElement).closest?.("button")) return;
+      if (engine.current?.key(e.code, true, e.timeStamp)) e.preventDefault();
+    };
+    const up = (e: KeyboardEvent) => engine.current?.key(e.code, false, e.timeStamp);
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, [screen, sheet, pause]);
+
+  const point = (e: ReactPointerEvent) => {
+    const r = canvas.current!.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top] as const;
+  };
+
+  const closeSheet = useCallback(() => setSheet(null), []);
+  const ding = useCallback(() => audio.current?.tap(), []);
+
+  return (
+    <div className={styles.game} data-screen={screen}>
+      <canvas ref={canvas} className={styles.canvas} aria-hidden="true" />
+      {screen === "play" ? (
+        <div
+          className={styles.surface}
+          role="application"
+          aria-label="打席。タップかスペースキーで振ります"
+          tabIndex={-1}
+          onPointerDown={(e) => {
+            if (e.button > 0) return;
+            const [x, y] = point(e);
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            engine.current?.pointerDown(e.pointerId, x, y, e.timeStamp, e.pointerType === "mouse");
+          }}
+          onPointerMove={(e) => {
+            const [x, y] = point(e);
+            engine.current?.pointerMove(e.pointerId, x, y, e.pointerType === "mouse");
+          }}
+          onPointerUp={(e) => engine.current?.pointerUp(e.pointerId, e.timeStamp, false)}
+          onPointerCancel={(e) => engine.current?.pointerUp(e.pointerId, e.timeStamp, true)}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+      ) : null}
+
+      {screen === "loading" ? (
+        <div className={styles.loading} role="status">
+          <span className={styles.loadingBall} aria-hidden="true" />
+          <p>球をみがいています…</p>
+        </div>
+      ) : null}
+      {screen === "broken" ? (
+        <div className={styles.broken} role="alert">
+          <b>画面を出せませんでした</b>
+          <p>この端末では3Dの絵がうまく動かないようです。ほかのアプリをとじてから、ひらきなおしてみてください。</p>
+          <button type="button" className={styles.mainButton} onClick={() => window.location.reload()}>
+            ひらきなおす
+          </button>
+          <Link href="/games" className={styles.subButton}>
+            ミニゲームへもどる
+          </Link>
+        </div>
+      ) : null}
+
+      {screen === "lobby" || screen === "loading" ? (
+        <Lobby
+          save={save}
+          mode={mode}
+          today={today}
+          ready={screen === "lobby"}
+          pictures={pictures}
+          onMode={(m) => {
+            ding();
+            setMode(m);
+          }}
+          onCage={(id) => {
+            ding();
+            update((s) => ({ ...s, cage: id }));
+          }}
+          onSheet={(s) => {
+            ding();
+            setSheet(s);
+          }}
+          onStart={start}
+        />
+      ) : null}
+
+      {screen === "play" && hud ? <Hud s={hud} distance={distance} onPause={pause} newcomer={newcomer} /> : null}
+      {screen === "result" && finished ? <ResultCard key={finished.key} f={finished} audio={audio.current} pictures={pictures} onAgain={start} onLobby={toLobby} /> : null}
+
+      {sheet === "bats" ? (
+        <BatSheet
+          save={save}
+          pictures={pictures}
+          onClose={closeSheet}
+          onPick={(bat) => {
+            audio.current?.hit(batOf(bat).sound, 0.95, false);
+            update((s) => ({ ...s, bat }));
+          }}
+        />
+      ) : null}
+      {sheet === "stamps" ? <StampSheet save={save} onClose={closeSheet} /> : null}
+      {sheet === "how" ? <HowSheet save={save} onClose={closeSheet} /> : null}
+      {sheet === "settings" ? <SettingsSheet save={save} onSound={ding} onChange={(part) => update((s) => ({ ...s, ...part }))} onClose={closeSheet} /> : null}
+      {sheet === "pause" ? (
+        <Sheet title="ひとやすみ" onClose={resume}>
+          <div className={styles.pauseButtons}>
+            <button type="button" className={styles.mainButton} onClick={resume}>
+              つづける
+            </button>
+            <button type="button" className={styles.subButton} onClick={start}>
+              はじめから
+            </button>
+            <button type="button" className={styles.subButton} onClick={toLobby}>
+              やめて、打席をえらぶ
+            </button>
+          </div>
+          <Volumes onSound={ding} />
+        </Sheet>
+      ) : null}
+    </div>
+  );
+}
+
+/* ---------- ロビー ---------- */
+
+function Lobby({ save, mode, today, ready, pictures, onMode, onCage, onSheet, onStart }: { save: SaveData; mode: GameMode; today: string; ready: boolean; pictures: Map<BatId, string>; onMode: (m: GameMode) => void; onCage: (id: CageId) => void; onSheet: (s: SheetId) => void; onStart: () => void }) {
+  const row = useRef<HTMLDivElement>(null);
+  const daily = useMemo(() => dailyOf(today, GAME_BALLS), [today]);
+  const bat = batOf(save.bat);
+  const streak = dailyStreak(save, today);
+  const [, month, day] = today.split("-").map(Number);
+
+  // えらんだカードを、まんなかへ
+  useEffect(() => {
+    const box = row.current;
+    const card = box?.querySelector<HTMLElement>("[aria-pressed=true]");
+    if (!box || !card) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    box.scrollTo({ left: card.offsetLeft - (box.clientWidth - card.offsetWidth) / 2, behavior: calm ? "auto" : "smooth" });
+  }, [save.cage, mode]);
+
+  return (
+    <main className={styles.lobby}>
+      <header className={styles.lobbyTop}>
+        <Link href="/games" className={styles.roundButton} aria-label="ミニゲームへもどる">
+          <Icon name="back" />
+        </Link>
+        <h1 className={styles.logo}>
+          <small>わんこ</small>
+          <span>バッティングセンター</span>
+        </h1>
+        <button type="button" className={styles.roundButton} onClick={() => onSheet("settings")} aria-label="打ちかた・音">
+          <Icon name="gear" />
+        </button>
+      </header>
+
+      <section className={styles.panel} aria-label="受付">
+        <div className={styles.tabs} role="group" aria-label="遊びかたをえらぶ">
+          {MODES.map((m) => (
+            <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => onMode(m.id)}>
+              {m.name}
+              {m.id === "daily" && save.daily[today] === undefined ? <i aria-label="まだ遊んでいません" /> : null}
+            </button>
+          ))}
+        </div>
+
+        {mode === "cage" ? (
+          <div ref={row} className={styles.cages}>
+            {CAGES.map((c) => {
+              const rec = save.cages[c.id];
+              return (
+                <button key={c.id} type="button" className={styles.cageCard} aria-pressed={save.cage === c.id} aria-label={`${c.name} ${c.label}${c.unit} むずかしさ${c.level}${rec ? ` ベスト${formatPoints(rec.score)}点` : ""}`} onClick={() => onCage(c.id)} style={{ "--sky": SKY[c.theme] } as CSSProperties}>
+                  <span className={styles.cageSpeed} data-text={c.unit !== "km/h" || undefined}>
+                    <b>{c.label}</b>
+                    <small>{c.unit}</small>
+                  </span>
+                  <span className={styles.cageName}>{c.name}</span>
+                  <span className={styles.cageLevel} aria-hidden="true">
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <i key={n} data-on={n <= c.level || undefined} />
+                    ))}
+                  </span>
+                  <span className={styles.cageBest}>
+                    <MedalRow level={rec ? medalOf(c.id, rec.score) : 0} size={17} />
+                    <b>{rec ? formatPoints(rec.score) : "--"}</b>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : mode === "derby" ? (
+          <div className={styles.modeCard} style={{ "--sky": SKY.matsuri } as CSSProperties}>
+            <p>
+              ホームランじゃない球が<b>{DERBY_OUTS}球</b>になるまで、打ちまくり。打つほど、球が速くなります。
+            </p>
+            <dl>
+              <div><dt>ベスト</dt><dd>{save.derby ? save.derby.homers : "--"}<small>本</small></dd></div>
+              <div><dt>メダル</dt><dd><MedalRow level={save.derby ? derbyMedal(save.derby.homers) : 0} size={24} /></dd></div>
+              <div><dt>めやす</dt><dd className={styles.small}>{DERBY_MEDALS.join("・")}本</dd></div>
+            </dl>
+          </div>
+        ) : (
+          <div className={styles.modeCard} style={{ "--sky": SKY[daily.cage.theme] } as CSSProperties}>
+            <p>
+              <b>{month}月{day}日</b>は「{daily.cage.name}」。だれが遊んでも、同じ20球・同じ風です。
+            </p>
+            <dl>
+              <div><dt>きょうの点</dt><dd>{save.daily[today] === undefined ? "--" : formatPoints(save.daily[today]!)}</dd></div>
+              <div><dt>風</dt><dd className={styles.small}>{daily.windText}</dd></div>
+              <div><dt>つづけて</dt><dd>{streak}<small>日</small></dd></div>
+            </dl>
+          </div>
+        )}
+        <p className={styles.lead}>{mode === "cage" ? cageOf(save.cage).lead : mode === "derby" ? "花火がよく見える、夏まつりの夜に" : "何回でも遊べます。いちばんいい点がのこります"}</p>
+
+        <div className={styles.shelf}>
+          <button type="button" onClick={() => onSheet("bats")}>
+            <span className={styles.shelfBat}><BatPicture id={bat.id} pictures={pictures} /></span>
+            <span>
+              <small>バット</small>
+              <b>{bat.name}</b>
+            </span>
+          </button>
+          <button type="button" onClick={() => onSheet("stamps")}>
+            <Icon name="stamp" />
+            <span>
+              <small>スタンプ</small>
+              <b>
+                {save.stamps.length}
+                <em>/{STAMPS.length}</em>
+              </b>
+            </span>
+          </button>
+          <button type="button" onClick={() => onSheet("how")} data-new={!save.seen || undefined}>
+            <Icon name="help" />
+            <span>
+              <small>はじめて？</small>
+              <b>あそびかた</b>
+            </span>
+          </button>
+        </div>
+
+        <button type="button" className={`${styles.mainButton} ${styles.startButton}`} onClick={onStart} disabled={!ready}>
+          {ready ? "打席に入る" : "じゅんび中…"}
+          {ready ? <small>{save.aim === "self" ? "じぶんでねらう ×1.5" : "タイミングだけ"}・{save.hand === "right" ? "右打ち" : "左打ち"}</small> : null}
+        </button>
+      </section>
+    </main>
+  );
+}

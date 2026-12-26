@@ -1,0 +1,184 @@
+/**
+ * 記録（この端末の localStorage に、利用者ごとに保存する）
+ * =============================================================
+ * ・打席ごとのベスト・ホームランダービー・きょうの20球・スタンプ・えらんだバットなど
+ * ・こわれた記録は、読むときに捨てる
+ */
+import { BATS, type BatSpec } from "./bats";
+import { CAGES, cageOf, DERBY_MEDALS, type CageId } from "./cages";
+import { TARGETS } from "./config";
+import type { AimMode, BallResult, BatId, Hand } from "./types";
+
+export type CageRecord = { score: number; homers: number; far: number; plays: number };
+export type DerbyRecord = { homers: number; far: number; plays: number };
+
+export type SaveData = {
+  v: 1;
+  cages: Partial<Record<CageId, CageRecord>>;
+  derby: DerbyRecord | null;
+  /** きょうの20球（日付 → 点。新しい60日ぶん） */
+  daily: Record<string, number>;
+  stamps: string[];
+  bat: BatId;
+  hand: Hand;
+  aim: AimMode;
+  /** えらんでいる打席 */
+  cage: CageId;
+  total: { swings: number; fair: number; homers: number; catches: number; far: number };
+  /** 遊びかたを見たか */
+  seen: boolean;
+};
+
+export function emptySave(): SaveData {
+  return { v: 1, cages: {}, derby: null, daily: {}, stamps: [], bat: "wood", hand: "right", aim: "auto", cage: "c70", total: { swings: 0, fair: 0, homers: 0, catches: 0, far: 0 }, seen: false };
+}
+
+export const saveKey = (userId: string): string => `odekake_batting_v1:${userId}`;
+
+/* ---------- スタンプ ---------- */
+
+export type Stamp = { id: string; group: "target" | "medal" | "feat"; name: string; lead: string };
+
+const MEDAL_NAMES = ["銅", "銀", "金"] as const;
+export type Medal = 0 | 1 | 2 | 3;
+
+export const STAMPS: readonly Stamp[] = [
+  ...TARGETS.map((t) => ({ id: `t-${t.id}`, group: "target" as const, name: t.name, lead: t.lead })),
+  { id: "f-first", group: "feat", name: "はじめての一発", lead: "ホームランを1本打つ" },
+  { id: "f-row3", group: "feat", name: "3れんぱつ", lead: "3球つづけてホームラン" },
+  { id: "f-130", group: "feat", name: "130メートル", lead: "飛距離130m をこえる" },
+  { id: "f-140", group: "feat", name: "140メートル", lead: "飛距離140m をこえる" },
+  { id: "f-twin", group: "feat", name: "一石二鳥", lead: "1球で、的を2つ" },
+  { id: "f-all", group: "feat", name: "ぜんぶ前へ", lead: "20球ぜんぶ、フェアに打つ" },
+  { id: "f-catch", group: "feat", name: "名コンビ", lead: "フレブルが合わせて10回キャッチ" },
+  { id: "f-100", group: "feat", name: "100本", lead: "ホームランを合わせて100本" },
+  { id: "f-cages", group: "feat", name: "ぜんぶの打席", lead: "6つの打席で、1ゲームずつ" },
+  { id: "f-days3", group: "feat", name: "3日つづけて", lead: "「きょうの20球」を3日つづける" },
+  ...CAGES.flatMap((c) => MEDAL_NAMES.map((m, i) => ({ id: `m-${c.id}-${i + 1}`, group: "medal" as const, name: `${c.name} ${m}`, lead: `1ゲーム ${c.medals[i]!.toLocaleString("ja-JP")}点` }))),
+  ...MEDAL_NAMES.map((m, i) => ({ id: `m-derby-${i + 1}`, group: "medal" as const, name: `ダービー ${m}`, lead: `ホームラン ${DERBY_MEDALS[i]}本` })),
+];
+const STAMP_IDS = new Set(STAMPS.map((s) => s.id));
+export const stampOf = (id: string): Stamp | undefined => STAMPS.find((s) => s.id === id);
+
+export const medalOf = (id: CageId, score: number): Medal => cageOf(id).medals.filter((m) => score >= m).length as Medal;
+export const derbyMedal = (homers: number): Medal => DERBY_MEDALS.filter((m) => homers >= m).length as Medal;
+
+export const hasBat = (save: SaveData, bat: BatSpec): boolean => save.stamps.length >= bat.need;
+
+/** きょうまで何日つづけて「きょうの20球」を遊んだか（きょうがまだなら、きのうまで） */
+export function dailyStreak(save: SaveData, today: string): number {
+  const day = (back: number) => new Date(Date.parse(`${today}T00:00:00Z`) - back * 86400000).toISOString().slice(0, 10);
+  let n = 0;
+  for (let i = save.daily[today] === undefined ? 1 : 0; save.daily[day(i)] !== undefined; i += 1) n += 1;
+  return n;
+}
+
+/* ---------- 1ゲームの記録 ---------- */
+
+export type GameMode = "cage" | "derby" | "daily";
+export type GameSummary = { mode: GameMode; cage: CageId; date: string; balls: BallResult[] };
+
+export const sumPoints = (balls: readonly BallResult[]): number => balls.reduce((n, b) => n + b.points, 0);
+export const countHomers = (balls: readonly BallResult[]): number => balls.filter((b) => b.kind === "homer").length;
+export const farthest = (balls: readonly BallResult[]): number => balls.reduce((n, b) => (b.kind !== "foul" ? Math.max(n, b.carry) : n), 0);
+
+export type Report = { save: SaveData; best: boolean; before: number | null; newStamps: Stamp[]; newBats: BatSpec[]; medal: Medal };
+
+/** 1ゲームを記録に足す。新しいスタンプ・バットも調べる */
+export function recordGame(save: SaveData, game: GameSummary): Report {
+  const { balls } = game;
+  const score = sumPoints(balls);
+  const homers = countHomers(balls);
+  const far = Math.round(farthest(balls) * 10) / 10;
+  const next: SaveData = {
+    ...save,
+    cages: { ...save.cages },
+    daily: { ...save.daily },
+    total: {
+      swings: save.total.swings + balls.filter((b) => b.err !== null).length,
+      fair: save.total.fair + balls.filter((b) => b.land && b.kind !== "foul").length,
+      homers: save.total.homers + homers,
+      catches: save.total.catches + balls.filter((b) => b.caught).length,
+      far: Math.max(save.total.far, far),
+    },
+  };
+  let before: number | null;
+  let best: boolean;
+  let medal: Medal;
+  if (game.mode === "derby") {
+    const old = save.derby;
+    before = old ? old.homers : null;
+    best = homers > (old?.homers ?? 0);
+    medal = derbyMedal(homers);
+    next.derby = { homers: Math.max(homers, old?.homers ?? 0), far: Math.max(far, old?.far ?? 0), plays: (old?.plays ?? 0) + 1 };
+  } else if (game.mode === "daily") {
+    before = save.daily[game.date] ?? null;
+    best = score > (before ?? 0);
+    medal = 0;
+    next.daily[game.date] = Math.max(score, before ?? 0);
+  } else {
+    const old = save.cages[game.cage];
+    before = old ? old.score : null;
+    best = score > (old?.score ?? 0);
+    medal = medalOf(game.cage, score);
+    next.cages[game.cage] = { score: Math.max(score, old?.score ?? 0), homers: Math.max(homers, old?.homers ?? 0), far: Math.max(far, old?.far ?? 0), plays: (old?.plays ?? 0) + 1 };
+  }
+
+  const got = new Set(save.stamps);
+  const add = (id: string, ok: boolean) => ok && got.add(id);
+  for (const t of TARGETS) add(`t-${t.id}`, balls.some((b) => b.hits.includes(t.id)));
+  add("f-first", homers > 0);
+  add("f-row3", balls.some((_, i) => i >= 2 && [0, 1, 2].every((k) => balls[i - k]!.kind === "homer")));
+  add("f-130", far >= 130);
+  add("f-140", far >= 140);
+  add("f-twin", balls.some((b) => b.hits.length >= 2));
+  add("f-all", game.mode !== "derby" && balls.length >= 20 && balls.every((b) => b.land && b.kind !== "foul"));
+  add("f-catch", next.total.catches >= 10);
+  add("f-100", next.total.homers >= 100);
+  add("f-cages", CAGES.every((c) => next.cages[c.id]));
+  add("f-days3", game.mode === "daily" && dailyStreak(next, game.date) >= 3);
+  for (let i = 1; i <= medal; i += 1) add(game.mode === "derby" ? `m-derby-${i}` : `m-${game.cage}-${i}`, true);
+
+  next.stamps = STAMPS.map((s) => s.id).filter((id) => got.has(id));
+  const newStamps = STAMPS.filter((s) => got.has(s.id) && !save.stamps.includes(s.id));
+  const newBats = BATS.filter((b) => b.need > save.stamps.length && b.need <= next.stamps.length);
+  return { save: next, best, before, newStamps, newBats, medal };
+}
+
+/* ---------- 読み書き ---------- */
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const num = (v: unknown, max: number): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.min(v, max) : 0);
+const DAY = /^20\d\d-\d\d-\d\d$/;
+
+export function parseSave(text: string | null): SaveData {
+  const save = emptySave();
+  if (!text) return save;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return save;
+  }
+  if (!isObject(raw) || raw.v !== 1) return save;
+  if (isObject(raw.cages)) for (const c of CAGES) {
+    const r = raw.cages[c.id];
+    if (isObject(r) && num(r.plays, 1e6) >= 1) save.cages[c.id] = { score: num(r.score, 1e7), homers: num(r.homers, 100), far: num(r.far, 250), plays: num(r.plays, 1e6) };
+  }
+  if (isObject(raw.derby) && num(raw.derby.plays, 1e6) >= 1) save.derby = { homers: num(raw.derby.homers, 9999), far: num(raw.derby.far, 250), plays: num(raw.derby.plays, 1e6) };
+  if (isObject(raw.daily)) for (const [d, v] of Object.entries(raw.daily)) if (DAY.test(d) && typeof v === "number") save.daily[d] = num(v, 1e7);
+  if (Array.isArray(raw.stamps)) save.stamps = STAMPS.map((s) => s.id).filter((id) => (raw.stamps as unknown[]).includes(id) && STAMP_IDS.has(id));
+  if (isObject(raw.total)) save.total = { swings: num(raw.total.swings, 1e9), fair: num(raw.total.fair, 1e9), homers: num(raw.total.homers, 1e9), catches: num(raw.total.catches, 1e9), far: num(raw.total.far, 250) };
+  if (raw.hand === "left") save.hand = "left";
+  if (raw.aim === "self") save.aim = "self";
+  if (CAGES.some((c) => c.id === raw.cage)) save.cage = raw.cage as CageId;
+  const bat = BATS.find((b) => b.id === raw.bat);
+  if (bat && hasBat(save, bat)) save.bat = bat.id;
+  save.seen = raw.seen === true;
+  return save;
+}
+
+export function stringifySave(save: SaveData): string {
+  const daily = Object.fromEntries(Object.keys(save.daily).sort().slice(-60).map((d) => [d, save.daily[d]!]));
+  return JSON.stringify({ ...save, daily });
+}

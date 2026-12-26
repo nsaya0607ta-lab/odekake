@@ -1,0 +1,148 @@
+"use client";
+
+import { useEffect, useRef, type ReactNode } from "react";
+import type { Medal, Stamp } from "@/lib/games/batting/progress";
+import type { BatId } from "@/lib/games/batting/types";
+import styles from "./batting.module.css";
+
+export type IconName = "back" | "close" | "pause" | "gear" | "help" | "stamp" | "lock" | "retry" | "play" | "wind";
+
+export function Icon({ name }: { name: IconName }) {
+  const paths: Record<IconName, ReactNode> = {
+    back: <path d="M15 5l-7 7 7 7" />,
+    close: <path d="M6 6l12 12M18 6 6 18" />,
+    pause: <path d="M8.500 5.500v13M15.500 5.500v13" />,
+    gear: <path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800v4.400M9 14.800v4.400" />,
+    help: <path d="M8.600 9a3.500 3.500 0 1 1 5.200 3c-1.300.8-1.800 1.400-1.800 2.700M12 18.400v.1" />,
+    stamp: <path d="M5 20h14M6.500 16.500h11v-3h-3.700c-.7-1.500.9-3.200.9-5.500a2.700 2.700 0 0 0-5.400 0c0 2.300 1.600 4 .9 5.500H6.500v3Z" />,
+    lock: <path d="M7 11V8.500a5 5 0 0 1 10 0V11M5.500 11h13v9h-13v-9Z" />,
+    retry: <path d="M5 12a7 7 0 1 0 2.200-5.100M5 4v4.200h4.200" />,
+    play: <path d="M8 5.500v13l10.500-6.500L8 5.500Z" />,
+    wind: <path d="M3.500 9h10a2.700 2.700 0 1 0-2.600-3.500M3.500 13h14a2.700 2.700 0 1 1-2.600 3.500M3.500 17h6.500" />,
+  };
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.300" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths[name]}
+    </svg>
+  );
+}
+
+export function Sheet({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    return () => before?.focus?.();
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      } else if (e.key === "Tab") {
+        // 開いているあいだは、シートの中だけをまわる
+        const list = ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input");
+        if (!list?.length) return;
+        const first = list[0]!;
+        const last = list[list.length - 1]!;
+        const at = document.activeElement;
+        if (e.shiftKey ? at === first || at === ref.current : at === last) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className={styles.sheetBack} onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} className={styles.sheet} data-wide={wide || undefined} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
+        <header className={styles.sheetHead}>
+          <h2>{title}</h2>
+          <button type="button" className={styles.closeButton} onClick={onClose} aria-label="とじる">
+            <Icon name="close" />
+          </button>
+        </header>
+        <div className={styles.sheetBody}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
+const MEDAL_NAME = ["メダルなし", "銅メダル", "銀メダル", "金メダル"] as const;
+
+/** 1まいのメダル（ふちがギザギザの、おみせのメダル） */
+export function MedalMark({ level, size = 22, dim }: { level: Medal; size?: number; dim?: boolean }) {
+  return (
+    <svg viewBox="0 0 40 40" width={size} height={size} className={styles.medal} data-level={level} data-dim={dim || undefined} role={dim ? undefined : "img"} aria-label={dim ? undefined : MEDAL_NAME[level]} aria-hidden={dim || undefined}>
+      <circle cx="20" cy="20" r="17" className={styles.medalRim} strokeDasharray="4.450 4.450" />
+      <circle cx="20" cy="20" r="14.500" className={styles.medalFace} />
+      <circle cx="20" cy="20" r="11" className={styles.medalLine} />
+      {/* 交差したバットとボール */}
+      <path d="M13.500 26.500 25 14.500M26.500 26.500 15 14.500" className={styles.medalBat} />
+      <circle cx="20" cy="13.400" r="2.500" className={styles.medalBall} />
+    </svg>
+  );
+}
+
+export function MedalRow({ level, size = 20 }: { level: Medal; size?: number }) {
+  return (
+    <span className={styles.medalRow} role="img" aria-label={MEDAL_NAME[level]}>
+      {([1, 2, 3] as const).map((m) => (
+        <MedalMark key={m} level={level >= m ? m : 0} size={size} dim />
+      ))}
+    </span>
+  );
+}
+
+const GLYPH: Record<string, string> = {
+  "t-machine": "機", "t-taiko": "鼓", "t-bell": "鐘", "t-balloonA": "風", "t-balloonB": "船", "t-screen": "板", "t-board": "的", "t-neko": "福", "t-wheel": "輪",
+  "f-first": "初", "f-row3": "三", "f-130": "130", "f-140": "140", "f-twin": "双", "f-all": "全", "f-catch": "犬", "f-100": "百", "f-cages": "巡", "f-days3": "日",
+};
+const LABEL: Record<string, string> = { c70: "70", c90: "90", cmix: "変化", c110: "110", c130: "130", c150: "150", derby: "祭" };
+
+/** 朱肉でおした、まるいスタンプ */
+export function StampMark({ stamp, on, fresh }: { stamp: Stamp; on: boolean; fresh?: boolean }) {
+  const [, where, level] = stamp.id.split("-");
+  const medal = stamp.group === "medal";
+  const text = medal ? LABEL[where!]! : GLYPH[stamp.id]!;
+  // おした向きは、スタンプごとに少しずつちがう
+  const tilt = ((stamp.id.length * 37 + stamp.id.charCodeAt(2) * 11) % 21) - 10;
+  return (
+    <span className={styles.stamp} data-on={on || undefined} data-fresh={fresh || undefined} data-level={medal ? level : undefined} style={{ rotate: on ? `${tilt}deg` : undefined }} aria-hidden="true">
+      <svg viewBox="0 0 60 60">
+        <circle cx="30" cy="30" r="27" />
+        <circle cx="30" cy="30" r="22.500" strokeWidth="1.400" />
+        <text x="30" y={medal ? 32 : 31} textAnchor="middle" dominantBaseline="central" fontSize={medal ? (text.length > 2 ? 17 : 20) : text.length > 2 ? 18 : 29}>
+          {text}
+        </text>
+        {medal ? (
+          <text x="30" y="16.500" textAnchor="middle" dominantBaseline="central" fontSize="9">
+            {["", "銅", "銀", "金"][Number(level)]}
+          </text>
+        ) : null}
+      </svg>
+    </span>
+  );
+}
+
+/** バットの絵。まだ持っていないときは影だけ */
+export function BatPicture({ id, pictures, shadow }: { id: BatId; pictures: Map<BatId, string>; shadow?: boolean }) {
+  const src = pictures.get(id);
+  if (!src) return null;
+  // その場で描いた絵（data URL）なので、next/image は使わない
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={src} alt="" draggable={false} data-shadow={shadow || undefined} />;
+}
+
+/** 137.4 のような数。手書きの字は小数点がせまくて読みちがえやすいので、点のまわりをあける */
+export function Tenth({ value }: { value: number }) {
+  const [whole, rest] = value.toFixed(1).split(".");
+  return (
+    <>
+      {whole}
+      <span className={styles.tenth}>.{rest}</span>
+    </>
+  );
+}
