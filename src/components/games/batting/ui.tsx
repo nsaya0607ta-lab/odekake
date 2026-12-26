@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 import type { Medal, Stamp } from "@/lib/games/batting/progress";
+import type { PitcherStamp } from "@/lib/games/batting/pitching/record";
 import type { BatId } from "@/lib/games/batting/types";
 import styles from "./batting.module.css";
 
@@ -98,12 +99,13 @@ export function MedalRow({ level, size = 20 }: { level: Medal; size?: number }) 
 
 const GLYPH: Record<string, string> = {
   "t-machine": "機", "t-taiko": "鼓", "t-bell": "鐘", "t-balloonA": "風", "t-balloonB": "船", "t-screen": "板", "t-board": "的", "t-neko": "福", "t-daruma": "起", "t-tako": "八", "t-wheel": "輪",
+  "p-look": "見", "p-fish": "釣", "p-three": "三", "p-clean": "凡", "p-double": "併", "p-pinch": "満", "p-just": "針", "p-top": "145", "p-colors": "色", "p-k5": "K5", "p-k8": "K8", "p-shut": "封", "p-nohit": "無", "p-perfect": "完", "p-teams": "旅",
   "f-first": "初", "f-row3": "三", "f-130": "130", "f-140": "140", "f-twin": "双", "f-wide": "広", "f-oppo": "流", "f-liner": "弾", "f-moon": "月", "f-all": "全", "f-catch": "犬", "f-100": "百", "f-cages": "巡", "f-days3": "日",
 };
-const LABEL: Record<string, string> = { c70: "70", c90: "90", cmix: "変化", c110: "110", c130: "130", c150: "150", cany: "？", derby: "祭" };
+const LABEL: Record<string, string> = { c70: "70", c90: "90", cmix: "変化", c110: "110", c130: "130", c150: "150", cany: "？", derby: "祭", neko: "猫", usagi: "兎", shiba: "柴", kuma: "熊", tora: "虎" };
 
 /** 朱肉でおした、まるいスタンプ */
-export function StampMark({ stamp, on, fresh }: { stamp: Stamp; on: boolean; fresh?: boolean }) {
+export function StampMark({ stamp, on, fresh }: { stamp: Pick<Stamp, "id" | "group"> | PitcherStamp; on: boolean; fresh?: boolean }) {
   const [, where, level] = stamp.id.split("-");
   const medal = stamp.group === "medal";
   const text = medal ? LABEL[where!]! : GLYPH[stamp.id]!;
@@ -114,7 +116,7 @@ export function StampMark({ stamp, on, fresh }: { stamp: Stamp; on: boolean; fre
       <svg viewBox="0 0 60 60">
         <circle cx="30" cy="30" r="27" />
         <circle cx="30" cy="30" r="22.500" strokeWidth="1.400" />
-        <text x="30" y={medal ? 32 : 31} textAnchor="middle" dominantBaseline="central" fontSize={medal ? (text.length > 2 ? 17 : 20) : text.length > 2 ? 18 : 29}>
+        <text x="30" y={medal ? 32 : 31} textAnchor="middle" dominantBaseline="central" fontSize={medal ? (text.length > 2 ? 17 : 20) : text.length > 2 ? 18 : text.length > 1 ? 24 : 29}>
           {text}
         </text>
         {medal ? (

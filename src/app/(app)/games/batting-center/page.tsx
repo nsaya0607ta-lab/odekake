@@ -8,7 +8,7 @@ import { requireUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
   title: "わんこバッティングセンター | おでかけ記録",
-  description: "ピッチングマシンの球を、よく見てカキーン。70km/hから150km/hまでの6つの打席で、大太鼓やつりがね、観覧車の的をねらうバッティングゲーム。",
+  description: "ピッチングマシンの球を、よく見てカキーン。70km/hから150km/hまでの7つの打席で、大太鼓やつりがね、観覧車の的をねらうバッティングゲーム。ピッチャーになって、どうぶつチームと対戦もできる。",
 };
 export const dynamic = "force-dynamic";
 

@@ -272,6 +272,47 @@
   filter: drop-shadow(0 2px 1px rgba(60, 30, 0, 0.28));
 }
 
+/* 打つか、投げるか */
+.roles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.roles button {
+  position: relative;
+  min-height: 44px;
+  padding: 4px;
+  border: 0;
+  border-radius: 13px;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px var(--line);
+  font-size: 18px;
+  letter-spacing: 0.1em;
+  color: var(--ink-soft);
+}
+
+.game .roles button[aria-pressed="true"] {
+  background: linear-gradient(#e24a37, #c42c1d);
+  box-shadow: 0 3px 0 var(--red-deep);
+  color: #fff;
+}
+
+.roles i {
+  position: absolute;
+  top: -5px;
+  right: -3px;
+  padding: 2px 7px 1px;
+  border-radius: 99px;
+  background: var(--yellow);
+  font-size: 11px;
+  font-style: normal;
+  letter-spacing: 0.04em;
+  color: #4c2c00;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+
 .tabs {
   display: grid;
   grid-template-columns: 1fr 1fr 1.35fr;

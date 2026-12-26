@@ -5,6 +5,7 @@
  */
 import * as THREE from "three";
 import { FENCE_HEIGHT, fenceAt, targetOf, targetPos } from "@/lib/games/batting/config";
+import { BASES } from "@/lib/games/batting/pitching/field";
 import type { TargetId } from "@/lib/games/batting/types";
 import { Builder } from "./build";
 import { Crowd, standDepth, standHeight } from "./crowd";
@@ -86,7 +87,7 @@ void main() {
 
 const GROUND_FRAG = /* glsl */ `
 uniform vec3 uGrassA, uGrassB, uDirt, uOutside, uLight, uFog;
-uniform float uFogNear, uFogFar, uLamp, uSnow, uTime;
+uniform float uFogNear, uFogFar, uLamp, uSnow, uTime, uMatch;
 uniform sampler2D uNoise;
 varying vec3 vPos;
 varying float vDepth;
@@ -117,9 +118,27 @@ void main() {
   // 柵ぎわの土・マシンのまわりの土
   c = mix(c, dirt, aa(wall - 5.5 - r, px) );
   vec2 m = p - vec2(0.0, -18.4);
-  c = mix(c, dirt, aa(length(m * vec2(1.0, 0.92)) - 3.7 - (n1 - 0.5) * 0.7, px));
+  c = mix(c, dirt, aa(length(m * vec2(1.0, 0.92)) - 3.7 - (n1 - 0.5) * 0.7, px) * (1.0 - uMatch));
   // 打席からマシンまでの、通り道
-  c = mix(c, dirt, aa(abs(p.x) - 0.95, px) * step(-18.0, p.y) * step(p.y, -4.0) * (1.0 - uSnow * 0.5));
+  c = mix(c, dirt, aa(abs(p.x) - 0.95, px) * step(-18.0, p.y) * step(p.y, -4.0) * (1.0 - uSnow * 0.5) * (1.0 - uMatch));
+  if (uMatch > 0.5) {
+    // 試合の内野：マウンドから29mまでの土。その中に、四角い芝（塁と塁をむすぶ線の内がわ）
+    vec2 d1 = vec2(p.x + p.y, p.x - p.y) * 0.70711; // ファウルラインにそった向き
+    float skin = max(length(p - vec2(0.0, -18.44)) - 29.0 - (n1 - 0.5) * 0.5, max(d1.x - 1.6, -d1.y - 1.6));
+    vec2 sq = abs(vec2(-d1.x, d1.y) - 13.7);
+    float lawn = max(sq.x, sq.y) - 12.2;
+    // 塁のまわりは、まるく土
+    vec2 corner = vec2(13.7) - sq;
+    lawn = max(lawn, 3.4 - length(corner));
+    vec3 clay = dirt * (0.95 + 0.1 * texture2D(uNoise, p * 0.11).r);
+    c = mix(c, clay, aa(skin, px) * (1.0 - aa(lawn, px)));
+    // ホームのまわり
+    c = mix(c, clay, aa(length(p - vec2(0.0, 0.2)) - 4.1 - (n1 - 0.5) * 0.3, px));
+    // マウンド：まんなかほど明るい、ゆるい山
+    float hill = length(p - vec2(0.0, -17.9));
+    float slope = clamp((p.y + 17.9) * 0.04, -0.1, 0.1) * smoothstep(2.9, 1.0, hill);
+    c = mix(c, clay * (1.03 + 0.1 * smoothstep(2.75, 0.4, hill) - slope), aa(hill - 2.75, px));
+  }
   // 柵の外
   c = mix(c, uOutside * (0.88 + 0.24 * n1), aa(wall - r, px));
 
@@ -128,17 +147,25 @@ void main() {
   float foul = abs(abs(p.x) + p.y) * 0.7071 - 0.09;
   white = max(white, aa(foul, px) * step(p.y, -5.0) * field);
   float inside = step(abs(ang), 0.7854);
-  white = max(white, aa(abs(r - 50.0) - 0.16, px) * inside * 0.85);
-  white = max(white, aa(abs(r - 75.0) - 0.16, px) * inside * 0.85);
+  white = max(white, aa(abs(r - 50.0) - 0.16, px) * inside * 0.85 * (1.0 - uMatch));
+  white = max(white, aa(abs(r - 75.0) - 0.16, px) * inside * 0.85 * (1.0 - uMatch));
+  if (uMatch > 0.5) {
+    // 白い線は、ホームのすぐ前から。バッターボックスと、キャッチャーのいるところ
+    white = max(white, aa(foul, px) * step(p.y, -0.75) * field);
+    vec2 b1 = abs(vec2(abs(p.x) - 0.98, p.y - 0.1)) - vec2(0.56, 0.95);
+    white = max(white, aa(abs(max(b1.x, b1.y)) - 0.03, px) * 0.92);
+    float cx = max(aa(abs(abs(p.x) - 0.62) - 0.025, px) * step(1.05, p.y) * step(p.y, 2.7), aa(abs(p.y - 2.7) - 0.025, px) * step(abs(p.x), 0.645));
+    white = max(white, cx * 0.8);
+  }
   c = mix(c, vec3(0.94, 0.95, 0.9), white * mix(1.0, 0.45, uSnow));
 
   // 打席：人工芝のマットと、白いボックス
   vec2 q = abs(p - vec2(0.0, 0.4)) - vec2(1.75, 4.4);
-  float mat = aa(max(q.x, q.y), px);
+  float mat = aa(max(q.x, q.y), px) * (1.0 - uMatch);
   float turf = texture2D(uNoise, p * 2.6).b * 0.5 + texture2D(uNoise, p * vec2(5.5, 1.4)).g * 0.5;
   vec3 matC = vec3(0.075, 0.27, 0.17) * (0.8 + 0.45 * turf);
   c = mix(c, matC, mat);
-  float edge = aa(abs(max(q.x, q.y)) - 0.05, px);
+  float edge = aa(abs(max(q.x, q.y)) - 0.05, px) * (1.0 - uMatch);
   c = mix(c, vec3(0.93, 0.76, 0.22), edge * 0.9);
   vec2 b = abs(vec2(abs(p.x) - 0.86, p.y - 0.1)) - vec2(0.44, 0.92);
   float bx = aa(abs(max(b.x, b.y)) - 0.028, px);
@@ -176,6 +203,10 @@ export class World {
   readonly cage = new THREE.Group();
   readonly arm = new THREE.Group();
   readonly machine = new THREE.Group();
+  /** 試合（ピッチャー）のときだけ出す、塁とプレート */
+  readonly diamond = new THREE.Group();
+  /** 店の打席だけのもの（外野の中にある的・マシンの影・芝の数字）。試合のときは、守る人のじゃまになるのでしまう */
+  private shop = new THREE.Group();
   /** 左右の高いネット（リプレイで、外から見るときはかくす） */
   readonly nets = new THREE.Group();
   readonly crowd: Crowd;
@@ -238,7 +269,7 @@ export class World {
     sky.renderOrder = -10;
     scene.add(sky);
 
-    this.ground = { uGrassA: u(new THREE.Color()), uGrassB: u(new THREE.Color()), uDirt: u(new THREE.Color()), uOutside: u(new THREE.Color()), uLight: u(new THREE.Color()), uFog: u(new THREE.Color()), uFogNear: u(80), uFogFar: u(500), uLamp: u(0), uSnow: u(0), uTime: u(0), uNoise: u(this.noise) };
+    this.ground = { uGrassA: u(new THREE.Color()), uGrassB: u(new THREE.Color()), uDirt: u(new THREE.Color()), uOutside: u(new THREE.Color()), uLight: u(new THREE.Color()), uFog: u(new THREE.Color()), uFogNear: u(80), uFogFar: u(500), uLamp: u(0), uSnow: u(0), uTime: u(0), uMatch: u(0), uNoise: u(this.noise) };
     const ground = new THREE.Mesh(new THREE.CircleGeometry(FAR * 0.6, 64), new THREE.ShaderMaterial({ uniforms: this.ground, vertexShader: GROUND_VERT, fragmentShader: GROUND_FRAG }));
     ground.rotation.x = -Math.PI / 2;
     ground.frustumCulled = false;
@@ -281,6 +312,7 @@ export class World {
     this.signalMat = new THREE.MeshBasicMaterial({ color: "#ff4b3a" });
     this.plate = new Plate(font);
     this.addMachine();
+    this.addDiamond();
     this.cageLantern = new THREE.MeshBasicMaterial({ map: lanternTexture("打", font) });
     this.addCage();
   }
@@ -574,8 +606,28 @@ export class World {
       );
       m.rotation.set(-Math.PI / 2, 0, -a);
       m.position.set(Math.sin(a) * (r - 6), 0.03, -Math.cos(a) * (r - 6));
-      this.scene.add(m);
+      this.shop.add(m);
     }
+    this.scene.add(this.shop);
+  }
+
+  /** 塁・ピッチャープレート */
+  private addDiamond(): void {
+    const b = new Builder();
+    for (const p of BASES.slice(1, 4)) b.round(0.62, 0.13, 0.62, 0.045, ["#e8e4d8", "#ffffff"], { x: p.x, y: 0.055, z: p.z, ry: Math.PI / 4 });
+    b.box(0.61, 0.05, 0.15, "#fffdf6", { y: 0.03, z: -18.44 });
+    this.diamond.add(new THREE.Mesh(b.build(), this.lit));
+    this.diamond.visible = false;
+    this.scene.add(this.diamond);
+  }
+
+  /** 店の打席と、試合の球場を切りかえる */
+  setMatch(on: boolean): void {
+    this.ground.uMatch!.value = on ? 1 : 0;
+    this.diamond.visible = on;
+    this.shop.visible = this.machine.visible = !on;
+    if (on) this.cage.visible = false;
+    this.crowd.behind.visible = on;
   }
 
   private addLightTowers(): void {
@@ -682,7 +734,7 @@ export class World {
     for (let i = 0; i < 6; i += 1) b.box(0.9, 0.9, 0.24, "#cf3d30", { x: -4.5 + i * 1.8, y: deck - 0.1, z: 1.78 });
     b.roof(13, 3, 9, ["#33506f", "#46688c"], { y: t.pos.y + t.r + 2.1, z: -1.8 });
     b.box(5.4, 1.1, 3, "#8a4a32", { y: deck + 0.6, z: -2.4 });
-    this.scene.add(new THREE.Mesh(b.build(), this.lit));
+    this.shop.add(new THREE.Mesh(b.build(), this.lit));
     // 太鼓そのもの（当たるとゆれる）
     const body = new Builder();
     const r = t.r;
@@ -693,7 +745,7 @@ export class World {
     this.drum.add(new THREE.Mesh(body.build(), this.lit), skin);
     this.drum.position.set(t.pos.x, t.pos.y, t.pos.z);
     this.drum.rotation.y = face;
-    this.scene.add(this.drum);
+    this.shop.add(this.drum);
   }
 
   private addBell(): void {
@@ -710,7 +762,7 @@ export class World {
     b.box(0.45, 0.45, 8.8, "#8a4a34", { y: 12.8, x: -3.6 });
     b.add(new THREE.ConeGeometry(9.4, 3.8, 4, 1), ["#43586c", "#5d7890"], { y: 15.8, ry: Math.PI / 4 });
     b.ball(0.6, "#d8b24a", { y: 18 }, 10);
-    this.scene.add(new THREE.Mesh(b.build(), this.lit));
+    this.shop.add(new THREE.Mesh(b.build(), this.lit));
     const g = new Builder();
     const r = t.r;
     const profile = [[r * 0.8, -r * 1.15], [r * 0.86, -r * 1.05], [r * 0.79, -r * 0.8], [r * 0.7, 0], [r * 0.62, r * 0.6], [r * 0.4, r * 0.92], [0.02, r * 1.02]].map(([a, h]) => new THREE.Vector2(a, h));
@@ -720,7 +772,7 @@ export class World {
     this.bell.add(new THREE.Mesh(g.build(), this.lit));
     this.bell.position.set(t.pos.x, t.pos.y + r * 0.95, t.pos.z);
     this.bell.rotation.y = face;
-    this.scene.add(this.bell);
+    this.shop.add(this.bell);
   }
 
   private addNeko(): void {
@@ -957,7 +1009,7 @@ export class World {
       group.rotation.y = Math.atan2(-t.pos.x, -t.pos.z);
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: "#f3efe4", transparent: true, opacity: 0.6 }));
       line.frustumCulled = false;
-      this.scene.add(group, line);
+      this.shop.add(group, line);
       this.balloons.push({ id, group, banner, line, popped: -99 });
     }
   }
@@ -1027,7 +1079,8 @@ export class World {
     this.machine.add(body, face, plate, lamp, this.arm);
     this.machine.position.set(0, 0, -18.4);
     this.machine.scale.setScalar(1.3);
-    this.scene.add(this.machine, this.blob(0, -18.4, 4.3, 3.6, 0.75));
+    this.scene.add(this.machine);
+    this.shop.add(this.blob(0, -18.4, 4.3, 3.6, 0.75));
   }
 
   /** まるい影 */

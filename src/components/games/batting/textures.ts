@@ -453,7 +453,7 @@ export class Plate {
 
 /* ---------- スコアボード ---------- */
 
-export type BoardState = { title: string; score: string; ball: string; far: string; speed: string; message: string; dog: HTMLImageElement | null };
+export type BoardState = { title: string; score: string; ball: string; far: string; speed: string; message: string; dog: HTMLImageElement | null; /** 数字の名前（スコア・残り・球速・飛距離のかわり） */ labels?: readonly [string, string, string, string] };
 
 export class ScoreBoard {
   readonly texture: THREE.CanvasTexture;
@@ -465,7 +465,8 @@ export class ScoreBoard {
   }
 
   draw(s: BoardState): void {
-    const key = [s.title, s.score, s.ball, s.far, s.speed, s.message, s.dog?.src, s.dog?.complete].join("|");
+    const names = s.labels ?? ["スコア", "残り", "球速", "飛距離"];
+    const key = [names, s.title, s.score, s.ball, s.far, s.speed, s.message, s.dog?.src, s.dog?.complete].join("|");
     if (key === this.key) return;
     this.key = key;
     const { c, font } = this;
@@ -521,10 +522,10 @@ export class ScoreBoard {
       return;
     }
     // 打席から見ると、下のまんなかはマシンの頭にかくれるので、だいじな数字は上と右に
-    label("スコア", 362, 62);
+    label(names[0], 362, 62);
     c.font = `900 124px ${font}`;
     value(s.score, 362, 156, 124 * Math.min(1, 400 / c.measureText(s.score).width), "#ffd257");
-    ([["残り", s.ball, "#ffffff"], ["球速", s.speed, "#9fe0ff"], ["飛距離", s.far, "#ff9f6b"]] as const).forEach(([name, text, color], i) => {
+    ([[names[1], s.ball, "#ffffff"], [names[2], s.speed, "#9fe0ff"], [names[3], s.far, "#ff9f6b"]] as const).forEach(([name, text, color], i) => {
       label(name, 800, 46 + i * 134);
       value(text, 800, 106 + i * 134, 78, color);
     });

@@ -13,32 +13,10 @@
  *
  * Node 22.18 以上（TypeScript の型をそのまま外して読み込める版）が必要。
  */
-import { register } from "node:module";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { load as loadSrc } from "./lib/load-ts.mjs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const loader = `
-import { existsSync } from "node:fs";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import path from "node:path";
-const SRC = ${JSON.stringify(path.join(ROOT, "src"))};
-export async function resolve(specifier, context, next) {
-  let spec = specifier;
-  if (spec.startsWith("@/")) spec = pathToFileURL(path.join(SRC, spec.slice(2))).href;
-  const rel = spec.startsWith("./") || spec.startsWith("../");
-  const file = spec.startsWith("file://");
-  if ((rel || file) && !path.extname(spec) && context.parentURL) {
-    const base = file ? fileURLToPath(spec) : path.resolve(path.dirname(fileURLToPath(context.parentURL)), spec);
-    for (const ext of [".ts", ".tsx", "/index.ts"]) if (existsSync(base + ext)) return { ...(await next(pathToFileURL(base + ext).href, context)), format: "module-typescript" };
-  }
-  const found = await next(spec, context);
-  return found.url.endsWith(".ts") ? { ...found, format: "module-typescript" } : found;
-}`;
-register(`data:text/javascript,${encodeURIComponent(loader)}`);
-
-const load = (name) => import(pathToFileURL(path.join(ROOT, "src/lib/games/batting", name)).href);
+const load = (name) => loadSrc(`lib/games/batting/${name}`);
 const C = await load("config.ts");
 const P = await load("pitch.ts");
 const K = await load("contact.ts");

@@ -9,6 +9,7 @@
 import { BATS, type BatSpec } from "./bats";
 import { CAGES, cageOf, DERBY_MEDALS, type CageId } from "./cages";
 import { TARGETS } from "./config";
+import { emptyPitcher, parsePitcher, type PitcherSave } from "./pitching/record";
 import { SWINGS, type SwingId } from "./swings";
 import type { AimMode, BallResult, BatId, Hand } from "./types";
 
@@ -32,10 +33,12 @@ export type SaveData = {
   total: { swings: number; fair: number; homers: number; catches: number; far: number };
   /** 遊びかたを見たか */
   seen: boolean;
+  /** ピッチャー（投げるほう）の記録 */
+  pitcher: PitcherSave;
 };
 
 export function emptySave(): SaveData {
-  return { v: 2, cages: {}, derby: null, daily: {}, stamps: [], bat: "wood", hand: "right", aim: "self", swing: "normal", cage: "c70", total: { swings: 0, fair: 0, homers: 0, catches: 0, far: 0 }, seen: false };
+  return { v: 2, cages: {}, derby: null, daily: {}, stamps: [], bat: "wood", hand: "right", aim: "self", swing: "normal", cage: "c70", total: { swings: 0, fair: 0, homers: 0, catches: 0, far: 0 }, seen: false, pitcher: emptyPitcher() };
 }
 
 export const saveKey = (userId: string): string => `odekake_batting_v2:${userId}`;
@@ -202,6 +205,7 @@ export function parseSave(text: string | null): SaveData {
   if (bat && hasBat(save, bat)) save.bat = bat.id;
   // 打ちかたが変わったので、v1 で遊んだ人にも、はじめの案内をもう一度出す
   save.seen = !old && raw.seen === true;
+  save.pitcher = parsePitcher(raw.pitcher);
   return save;
 }
 

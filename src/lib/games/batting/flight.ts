@@ -17,6 +17,8 @@ export type FlightWorld = {
   wind: { x: number; z: number };
   /** 打ったときの、お店の時計（アドバルーンの場所が決まる） */
   clock: number;
+  /** 試合（ピッチャー）のとき：的も、フレブルのキャッチもない。守備は defense.ts が決める */
+  plain?: boolean;
 };
 
 export const CALM: FlightWorld = { wind: { x: 0, z: 0 }, clock: 0 };
@@ -153,7 +155,7 @@ export function fly(l: Launch, from: Vec, world: FlightWorld): Flight {
     if (b.y > apex) apex = b.y;
 
     // 的（1つの的には1回だけ。地面についたあとの球でも、当たれば当たり）
-    for (const s of TARGETS) {
+    for (const s of world.plain ? [] : TARGETS) {
       // 奥ゆきが遠いものは、すぐとばす（アドバルーンも、奥ゆきは動かない）
       const reach = s.shape === "ball" ? s.r + 1 : s.shape === "box" ? 1.2 : s.r * 0.6 + 1.2;
       if (b.z - s.pos.z > reach || s.pos.z - b.z > reach || hits.includes(s.id)) continue;
@@ -196,7 +198,7 @@ export function fly(l: Launch, from: Vec, world: FlightWorld): Flight {
     }
 
     // フレブルのキャッチ：落ちてくる球の下に、間に合ったら
-    if (!first && !homer && b.vy < 0 && b.y < 1.1 && py >= 1.1 && r > 9) {
+    if (!world.plain && !first && !homer && b.vy < 0 && b.y < 1.1 && py >= 1.1 && r > 9) {
       const run = Math.sqrt((b.x - DOG_HOME.x) ** 2 + (b.z - DOG_HOME.z) ** 2);
       if (inFair && run <= DOG_SPEED * (t - DOG_REACT)) {
         first = { x: b.x, z: b.z, t };
@@ -216,7 +218,8 @@ export function fly(l: Launch, from: Vec, world: FlightWorld): Flight {
       if (b.vy < -0.7) mark("bounce");
       b.y = BALL_RADIUS;
       b.vy = b.vy < -0.7 ? -b.vy * 0.46 : 0;
-      const keep = b.vy > 0 ? 0.74 : 1 - 0.95 * DT;
+      // 試合の内野は、店の土よりかたくて、ゴロの勢いが落ちにくい
+      const keep = b.vy > 0 ? (world.plain ? 0.86 : 0.74) : 1 - (world.plain ? 0.6 : 0.95) * DT;
       b.vx *= keep;
       b.vz *= keep;
       b.spin = 0;

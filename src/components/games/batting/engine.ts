@@ -84,6 +84,15 @@ export type EngineEvents = {
   onLost: () => void;
 };
 
+/** 同じ球場・同じ画面を借りて動く、もう1つの遊び（ピッチャー）。乗っているあいだ、打席の動きは止まる */
+export type Guest = {
+  camera: THREE.PerspectiveCamera;
+  frame: (dt: number, stamp: number) => void;
+  resize: (w: number, h: number) => void;
+};
+/** Guest に貸すもの */
+export type Stage = { world: World; fx: Effects; ball: Ball; shadow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; theme: () => Theme; clock: () => number; face: HTMLImageElement | null; calm: boolean; audio: BattingAudio };
+
 type Phase = "lobby" | "intro" | "ready" | "windup" | "pitch" | "freeze" | "follow" | "after" | "done";
 
 /** 画面に出てから目に入るまでと、指がふれてから届くまでの、端末のおくれ（秒） */
@@ -151,6 +160,7 @@ export class BattingEngine {
   private ratio = 1;
   private slowFrames = 0;
   private ready = false;
+  private guest: Guest | null = null;
   private dead = false;
   private paused = false;
 
@@ -426,6 +436,30 @@ export class BattingEngine {
     }
   }
 
+  /** 球場を、ピッチャーの試合に貸す */
+  lend(): Stage {
+    return { world: this.world, fx: this.fx, ball: this.ball, shadow: this.shadow, theme: () => this.theme, clock: () => this.now, face: this.dogFace, calm: this.opts.calm, audio: this.opts.audio };
+  }
+
+  /** 試合をはじめる・おわる（null で、打席にもどる） */
+  host(guest: Guest | null): void {
+    if (this.guest === guest) return;
+    this.guest = guest;
+    this.paused = false;
+    this.last = 0;
+    const own = !guest;
+    this.bat.root.visible = this.guide.visible = own;
+    this.dog.visible = own && this.dogMaps.size > 0;
+    this.dogShadow.visible = own;
+    this.arc.group.visible = own;
+    this.world.nets.visible = own;
+    this.world.setMatch(!own);
+    this.world.fresh();
+    this.fx.clearLater();
+    if (guest) guest.resize(this.size.w, this.size.h);
+    else this.lobby();
+  }
+
   destroy(): void {
     this.dead = true;
     cancelAnimationFrame(this.frame);
@@ -450,6 +484,7 @@ export class BattingEngine {
     this.homeCam.lookAt(this.homeLook);
     this.homeCam.updateProjectionMatrix();
     this.homeCam.updateMatrixWorld();
+    this.guest?.resize(w, h);
     if (this.ready && this.phase === "lobby") this.goLobbyCamera(1);
   };
 
@@ -1567,6 +1602,15 @@ export class BattingEngine {
       this.world.applyTheme(this.theme);
       this.dog.material.color.copy(this.theme.dog);
     }
+    if (this.guest) {
+      const { camera } = this.guest;
+      this.now += dt;
+      this.fxNow += dt;
+      this.guest.frame(dt, stamp);
+      this.world.update(this.now, dt, camera.position);
+      this.draw(camera);
+      return;
+    }
     // 打球のあいだは、お店の時計ごと早めたり、ゆっくりにしたりする（的の場所と、打球の計算がずれないように）
     const sim = this.phase === "freeze" ? 0 : this.replay ? dt * this.replayRate() : this.phase === "follow" ? dt * this.flightRate() : dt;
     if (this.replay) this.replay.t += dt;
@@ -1583,10 +1627,14 @@ export class BattingEngine {
     this.moveGuide(dt);
     this.world.cage.visible = !this.replay && !this.away && this.phase !== "lobby" && this.camPos.z > 1;
     this.world.update(this.now, sim, this.camPos);
-    const px = (this.size.h * this.ratio) / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
-    this.fx.update(this.fxNow, px, this.camera.position, { petals: this.theme.petals, leaf: this.theme.leaf, snow: this.theme.snow, firefly: this.theme.firefly });
-    this.renderer.render(this.world.scene, this.camera);
+    this.draw(this.camera);
   };
+
+  private draw(camera: THREE.PerspectiveCamera): void {
+    const px = (this.size.h * this.ratio) / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    this.fx.update(this.fxNow, px, camera.position, { petals: this.theme.petals, leaf: this.theme.leaf, snow: this.theme.snow, firefly: this.theme.firefly });
+    this.renderer.render(this.world.scene, camera);
+  }
 
   /** 重い端末では、絵の細かさを少しずつ下げる */
   private watchSpeed(raw: number): void {

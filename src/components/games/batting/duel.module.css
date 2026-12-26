@@ -1,0 +1,1019 @@
+/* ピッチャーの試合。色と部品は batting.module.css と同じものを使う */
+
+.top {
+  display: grid;
+  grid-template-columns: 44px 1fr 78px;
+  align-items: start;
+  gap: 6px;
+  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+}
+
+.top button {
+  pointer-events: auto;
+}
+
+/* 得点板：塁・回・失点・カウント */
+.bug {
+  justify-self: center;
+  display: grid;
+  grid-template-columns: auto auto auto;
+  align-items: center;
+  gap: 0 9px;
+  padding: 5px 11px 6px 8px;
+  border: 2px solid #356b58;
+  border-radius: 13px;
+  background: rgba(14, 32, 30, 0.9);
+  color: #fff;
+  white-space: nowrap;
+}
+
+.bases {
+  width: 44px;
+  height: 34px;
+}
+
+.bases rect {
+  fill: rgba(255, 255, 255, 0.14);
+  stroke: #7fa899;
+  stroke-width: 1.6;
+}
+
+.bases rect[data-on] {
+  fill: var(--yellow);
+  stroke: #fff3c4;
+}
+
+.bug p {
+  display: grid;
+  justify-items: center;
+  margin: 0;
+  line-height: 1.05;
+}
+
+.bug p small {
+  font-size: 13px;
+  color: #cfeadc;
+}
+
+.bug p small i {
+  font-size: 10px;
+  font-style: normal;
+  color: #8fb8a6;
+}
+
+.bug p b {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 25px;
+  font-weight: 400;
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+
+.bug p b[data-hurt] {
+  color: #ff9d86;
+  animation: hurt 0.5s ease-out;
+}
+
+@keyframes hurt {
+  0%,
+  40% {
+    transform: scale(1.5);
+  }
+}
+
+.bug p em {
+  font-size: 11px;
+  font-style: normal;
+  color: #a9dcc2;
+}
+
+.count {
+  display: grid;
+  gap: 2px;
+}
+
+.count span {
+  display: grid;
+  grid-template-columns: 11px repeat(3, 9px);
+  align-items: center;
+  gap: 3px;
+  height: 11px;
+}
+
+.count b {
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.count i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.17);
+}
+
+.count [data-kind="B"] i[data-on] {
+  background: #56d364;
+  box-shadow: 0 0 5px #56d364;
+}
+
+.count [data-kind="S"] i[data-on] {
+  background: #ffd23f;
+  box-shadow: 0 0 5px #ffd23f;
+}
+
+.count [data-kind="O"] i[data-on] {
+  background: #ff5a47;
+  box-shadow: 0 0 5px #ff5a47;
+}
+
+.stamina {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.stamina small {
+  font-size: 10px;
+  line-height: 1;
+  color: #a9dcc2;
+}
+
+.stamina i {
+  display: block;
+  height: 5px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.17);
+  overflow: hidden;
+}
+
+.stamina u {
+  display: block;
+  height: 100%;
+  border-radius: 9px;
+  background: #6fdc8c;
+  transition: width 0.4s;
+}
+
+.stamina[data-low] u {
+  background: #ff8a5c;
+}
+
+.speed {
+  padding: 5px 7px;
+}
+
+/* いま打席にいる人 */
+.batter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  margin: 7px auto 0;
+  padding: 4px 6px 4px 12px;
+  border-radius: 99px;
+  background: rgba(255, 250, 240, 0.94);
+  color: var(--ink);
+  white-space: nowrap;
+  box-shadow: 0 2px 0 rgba(10, 30, 26, 0.35);
+  animation: enter 0.45s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+@keyframes enter {
+  from {
+    transform: translateX(60px);
+    opacity: 0;
+  }
+}
+
+.batter small {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.batter b {
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.batter em {
+  padding: 1px 8px 2px;
+  border-radius: 99px;
+  background: #3a7a66;
+  font-size: 12px;
+  font-style: normal;
+  color: #fff;
+}
+
+.batter em[data-type="power"],
+.batter em[data-type="ace"] {
+  background: var(--red);
+}
+
+.batter em[data-type="speed"] {
+  background: #2f74c0;
+}
+
+.batter em[data-type="eye"] {
+  background: #7a55c2;
+}
+
+.batter em[data-type="free"] {
+  background: #b06b12;
+}
+
+.love {
+  width: 26px;
+  height: 26px;
+}
+
+.love rect {
+  fill: #d9e2da;
+}
+
+.love rect[data-hot] {
+  fill: #f2553f;
+}
+
+/* 打者の頭の上の、ふきだし */
+.bubble {
+  position: absolute;
+  top: calc(var(--y) - 8px);
+  left: clamp(66px, var(--x), 100cqw - 66px);
+  width: 122px;
+  margin: 0;
+  padding: 6px 4px 7px;
+  translate: -50% -100%;
+  border-radius: 14px;
+  background: #fff;
+  font-size: 14px;
+  line-height: 1.15;
+  text-align: center;
+  color: #c22b1b;
+  box-shadow: 0 3px 0 rgba(10, 30, 26, 0.35);
+  animation: pop 0.3s cubic-bezier(0.2, 1.7, 0.4, 1);
+}
+
+.bubble[data-pace="slow"] {
+  color: #1f66b8;
+}
+
+.bubble::after {
+  content: "";
+  position: absolute;
+  bottom: -7px;
+  left: calc(50% + var(--x) - clamp(66px, var(--x), 100cqw - 66px));
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  rotate: 45deg;
+  border-radius: 0 0 4px;
+  background: #fff;
+  z-index: -1;
+}
+
+@keyframes pop {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+}
+
+/* 球種。ゾーンの横に、たてにならべる */
+.kinds {
+  position: absolute;
+  top: 21.5cqh;
+  left: max(5px, env(safe-area-inset-left));
+  display: grid;
+  gap: 3px;
+  width: 67px;
+  padding: 3px;
+  border-radius: 15px;
+  background: rgba(14, 32, 30, 0.66);
+  pointer-events: auto;
+  transition: opacity 0.18s;
+}
+
+/* 左打者は画面の左に立つので、ボタンは反対の右へ */
+.hud[data-bat="left"] .kinds {
+  right: max(5px, env(safe-area-inset-right));
+  left: auto;
+}
+
+.kinds[data-quiet] {
+  opacity: 0.3;
+}
+
+.kinds[data-locked] {
+  pointer-events: none;
+}
+
+.kinds button {
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-height: 44px;
+  padding: 0 0 0 5px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  line-height: 1.1;
+  white-space: nowrap;
+  touch-action: manipulation;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.kinds[data-many] button {
+  min-height: 42px;
+}
+
+.kinds button::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 6px;
+  background: var(--tone);
+}
+
+.kinds button b {
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: -0.03em;
+}
+
+.kinds button small {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.kinds button[aria-pressed="true"] {
+  background: #fffaf0;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 2.5px var(--tone);
+}
+
+.kinds button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 1px;
+}
+
+/* 大きな文字。ふちは影をかさねて作る */
+.shout,
+.grade,
+.change b,
+.note strong {
+  --edge: #fff;
+  text-shadow: 2px 0 var(--edge), -2px 0 var(--edge), 0 2px var(--edge), 0 -2px var(--edge), 1.5px 1.5px var(--edge), -1.5px 1.5px var(--edge), 1.5px -1.5px var(--edge), -1.5px -1.5px var(--edge), 0 4px 8px rgba(10, 26, 40, 0.45);
+}
+
+.shout {
+  position: absolute;
+  top: 15.5cqh;
+  left: 0;
+  right: 0;
+  margin: 0;
+  font-size: min(12cqw, 70px, 88cqw / var(--n));
+  line-height: 1.1;
+  white-space: nowrap;
+  text-align: center;
+  color: #44618c;
+  animation: shout 0.34s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+.shout[data-tone="good"] {
+  color: var(--red);
+}
+
+.shout[data-tone="bad"] {
+  color: #2b57a8;
+}
+
+.shout[data-big] {
+  --edge: #fff6cf;
+  font-size: min(15cqw, 96px, 92cqw / var(--n));
+}
+
+@keyframes shout {
+  from {
+    transform: scale(1.9);
+    opacity: 0;
+  }
+}
+
+/* はなした瞬間：投げる手のそばに */
+.grade {
+  --edge: #0f2f27;
+  position: absolute;
+  top: 52cqh;
+  right: 8px;
+  left: 40%;
+  margin: 0;
+  font-size: min(6.6cqw, 34px);
+  line-height: 1;
+  text-align: center;
+  color: #ffe15a;
+  animation: grade 0.9s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+.hud[data-hand="left"] .grade {
+  right: 40%;
+  left: 8px;
+}
+
+.grade[data-grade="wild"] {
+  color: #ffb09c;
+}
+
+@keyframes grade {
+  0% {
+    transform: scale(0.4) rotate(-6deg);
+    opacity: 0;
+  }
+  22%,
+  75% {
+    transform: rotate(-4deg);
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.change {
+  position: absolute;
+  top: 30cqh;
+  left: 0;
+  right: 0;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  animation: shout 0.4s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+.change b {
+  font-size: min(15cqw, 86px);
+  font-weight: 400;
+  line-height: 1.05;
+  color: var(--green);
+}
+
+.change p {
+  margin: 0;
+  padding: 6px 20px 7px;
+  border-radius: 99px;
+  background: rgba(14, 32, 30, 0.88);
+  font-size: 18px;
+  color: #fff;
+}
+
+.change em {
+  margin-left: 6px;
+  font-style: normal;
+  color: var(--yellow);
+}
+
+/* わけのひとこと */
+.note {
+  position: absolute;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 46px);
+  left: 12px;
+  right: 12px;
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  animation: pop 0.3s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+.note strong {
+  font-size: min(8.4cqw, 42px);
+  font-weight: 400;
+  line-height: 1.1;
+  color: #2b57a8;
+}
+
+.note p {
+  margin: 0;
+  padding: 7px 18px 8px;
+  border-radius: 99px;
+  background: rgba(255, 250, 240, 0.95);
+  font-size: 15px;
+  color: #37506e;
+  box-shadow: 0 2px 0 rgba(10, 30, 26, 0.35);
+}
+
+.note[data-good] p {
+  color: #1c6e4f;
+}
+
+.hint {
+  position: absolute;
+  top: 48.5cqh;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 9px 16px;
+  translate: -50% 0;
+  border-radius: 15px;
+  background: #fff;
+  font-size: 15px;
+  text-align: center;
+  color: var(--ink);
+  box-shadow: 0 3px 0 rgba(17, 58, 48, 0.35);
+}
+
+/* 指をおくところ（ほんとうは、画面のどこにおいてもいい）。投手のいないほうに出す */
+.pad {
+  position: absolute;
+  top: 64cqh;
+  right: 12px;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 48px);
+  left: 46%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 5px;
+  border: 2px dashed rgba(255, 255, 255, 0.6);
+  border-radius: 24px;
+  background: rgba(14, 44, 40, 0.36);
+  color: #fff;
+  font-size: 13px;
+  transition: opacity 0.16s;
+}
+
+.hud[data-hand="left"] .pad {
+  right: 46%;
+  left: 12px;
+}
+
+.pad[data-off] {
+  opacity: 0;
+}
+
+.pad svg {
+  width: 96px;
+  height: 60px;
+  overflow: visible;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pad circle {
+  fill: rgba(255, 255, 255, 0.26);
+}
+
+.pad small {
+  font-size: 13px;
+}
+
+/* ---------- ロビー ---------- */
+
+.teamCard {
+  grid-template-rows: 78px auto auto auto;
+}
+
+.face {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--sky);
+  overflow: hidden;
+}
+
+.face img {
+  display: block;
+  width: 96px;
+  height: 96px;
+  margin: -2px auto 0;
+  animation: pop 0.3s ease-out;
+}
+
+.dots {
+  display: grid;
+  grid-template-columns: 13px 13px;
+  gap: 4px;
+  flex: none;
+  padding: 0 3px;
+}
+
+.dots i {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55);
+}
+
+/* ---------- 球種 ---------- */
+
+.throws {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.throws li {
+  display: grid;
+  grid-template-columns: 76px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 74px;
+  padding: 6px 12px 6px 6px;
+  border-radius: 15px;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px var(--line), inset 7px 0 0 var(--tone);
+}
+
+.throws li[data-off] {
+  background: #f3ead6;
+  box-shadow: inset 0 0 0 2px var(--line);
+  color: var(--ink-soft);
+}
+
+.throws b {
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.throws p {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.throws em {
+  font-size: 22px;
+  font-style: normal;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.throws em small {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--ink-soft);
+}
+
+.locked {
+  display: grid;
+  place-items: center;
+}
+
+.bend {
+  width: 76px;
+  height: 62px;
+  overflow: visible;
+  fill: none;
+  stroke-linecap: round;
+}
+
+.bend rect {
+  fill: #eef4ea;
+  stroke: #9db8a8;
+  stroke-width: 1.6;
+}
+
+.bend path:not([stroke]) {
+  stroke: #a9b4ac;
+  stroke-width: 2;
+}
+
+.total {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin: 14px 0 0;
+}
+
+.total > div {
+  display: grid;
+  justify-items: center;
+  padding: 7px 4px;
+  border-radius: 12px;
+  background: var(--cream);
+}
+
+.total dt {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.total dd {
+  margin: 0;
+  font-size: 20px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 結果 ---------- */
+
+.line {
+  width: min(100%, 330px);
+  margin: 11px auto 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: 12px;
+  background: var(--board);
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+
+.line th,
+.line td {
+  padding: 5px 4px;
+  font-size: 19px;
+  font-weight: 400;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.line th {
+  font-size: 13px;
+  color: #a9dcc2;
+}
+
+.line tbody th {
+  color: #fff;
+}
+
+.line td[data-hurt] {
+  color: #ff9d86;
+}
+
+.line td:last-child {
+  color: var(--yellow);
+}
+
+.courses {
+  display: block;
+  width: 100%;
+  border-radius: 15px;
+  background: linear-gradient(#2c6f57, #3f8a6a 70%, #b98452 70%);
+}
+
+.frame {
+  fill: rgba(255, 255, 255, 0.12);
+  stroke: #fff;
+  stroke-width: 1.6;
+}
+
+.course {
+  stroke: rgba(255, 255, 255, 0.85);
+  stroke-width: 1;
+  animation: pop 0.25s backwards;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.course[data-hit] {
+  stroke: #fff36b;
+  stroke-width: 2.6;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.legend b {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.newThrow i {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.6);
+}
+
+.book {
+  margin-top: 12px;
+}
+
+.book button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--cream);
+  box-shadow: inset 0 0 0 1.5px var(--line);
+  font-size: 14px;
+}
+
+.book button[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+
+.book ol {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.book li {
+  display: grid;
+  grid-template-columns: 30px 5.2em 1fr auto;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 4px;
+  border-bottom: 1.5px dashed var(--line);
+  font-size: 14px;
+}
+
+.book li small {
+  visibility: hidden;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.book li[data-first] small {
+  visibility: visible;
+}
+
+.book b {
+  font-weight: 400;
+  color: #2b57a8;
+}
+
+.book li[data-good] b {
+  color: #1c6e4f;
+}
+
+.book em {
+  font-style: normal;
+  color: var(--red);
+}
+
+/* ---------- 低い画面・横長の画面 ---------- */
+
+@media (max-height: 700px) and (orientation: portrait) {
+  .teamCard {
+    grid-template-rows: 62px auto auto auto;
+  }
+
+  .face img {
+    width: 82px;
+    height: 82px;
+  }
+
+  .kinds {
+    top: 19cqh;
+  }
+
+  /* 背の低い画面では、ふきだしとかさならないように、打者と反対のはしへ */
+  .batter {
+    margin-right: auto;
+    margin-left: 8px;
+  }
+
+  .hud[data-bat="left"] .batter {
+    margin-right: 8px;
+    margin-left: auto;
+  }
+
+  .kinds button {
+    min-height: 41px;
+  }
+
+  .kinds[data-many] button {
+    min-height: 38px;
+  }
+
+  .shout {
+    top: 16.5cqh;
+  }
+}
+
+@media (max-height: 480px) {
+  .top {
+    grid-template-columns: 44px auto 78px;
+    justify-content: space-between;
+  }
+
+  .hud .batter {
+    position: absolute;
+    top: max(8px, env(safe-area-inset-top));
+    right: calc(max(8px, env(safe-area-inset-right)) + 88px);
+    margin: 0;
+  }
+
+  .top .bug {
+    justify-self: start;
+    grid-template-columns: auto auto auto;
+  }
+
+  .top {
+    grid-template-columns: 44px 1fr 78px;
+  }
+
+  .hud .kinds,
+  .hud[data-bat="left"] .kinds,
+  .hud .kinds[data-many] {
+    top: 88px;
+    left: max(8px, env(safe-area-inset-left));
+    right: auto;
+    grid-template-columns: 67px 67px;
+    width: auto;
+  }
+
+  .kinds button {
+    min-height: 44px;
+  }
+
+  .shout {
+    top: 17cqh;
+    font-size: min(16cqh, 80cqw / var(--n));
+  }
+
+  .shout[data-big] {
+    font-size: min(20cqh, 84cqw / var(--n));
+  }
+
+  .grade {
+    top: 58cqh;
+    left: 58%;
+    font-size: 24px;
+  }
+
+  .hud[data-hand="left"] .grade {
+    right: 58%;
+  }
+
+  .hint {
+    top: auto;
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 44px);
+  }
+
+  .note {
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 42px);
+  }
+
+  .pad {
+    top: 50cqh;
+    left: auto;
+    width: 27%;
+  }
+
+  .hud[data-hand="left"] .pad {
+    right: auto;
+    left: 170px;
+  }
+
+  .change {
+    top: 24cqh;
+  }
+
+  .change b {
+    font-size: 22cqh;
+  }
+
+  .teamCard {
+    grid-template-rows: 60px auto auto auto;
+  }
+
+  .face img {
+    width: 78px;
+    height: 78px;
+  }
+}
