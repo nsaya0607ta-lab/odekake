@@ -839,12 +839,19 @@
   font-size: 13px;
 }
 
+/* まんなかは、ホームランの的が見えるようにあける */
 .hudRow {
   display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 7px;
+  justify-content: space-between;
+  align-items: flex-start;
   margin-top: 6px;
+  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+}
+
+.hudRow > div {
+  display: grid;
+  justify-items: end;
+  gap: 7px;
 }
 
 /* 打ち分けのしるし（左・中・右） */
@@ -887,27 +894,41 @@
   }
 }
 
-/* 振りかたの切りかえ */
+/* 振りかたの切りかえ。バッターのいないほうのはしに、たてにならべる（画面の下は、指をおくところ） */
 .swings {
+  position: absolute;
+  top: 49%;
+  right: max(8px, env(safe-area-inset-right));
   display: grid;
-  grid-template-columns: 1fr 1fr 1.25fr;
   gap: 4px;
-  width: min(100%, 340px);
+  width: 68px;
   padding: 4px;
   border-radius: 17px;
   background: rgba(14, 32, 30, 0.72);
   pointer-events: auto;
+  transition: opacity 0.18s;
+}
+
+.hud[data-hand="left"] .swings {
+  right: auto;
+  left: max(8px, env(safe-area-inset-left));
+}
+
+/* 球が来ているあいだは、しるしのじゃまをしない */
+.swings[data-quiet] {
+  opacity: 0.32;
 }
 
 .swings button {
-  min-height: 44px;
-  padding: 0 4px;
+  min-height: 46px;
+  padding: 0;
   border: 0;
   border-radius: 13px;
   background: transparent;
   color: #fff;
   font: inherit;
-  font-size: 15px;
+  font-size: 14px;
+  line-height: 1.15;
   white-space: nowrap;
   touch-action: manipulation;
   cursor: pointer;
@@ -1176,9 +1197,14 @@
 }
 
 .tapHint {
-  position: relative;
+  position: absolute;
+  top: calc(max(8px, env(safe-area-inset-top)) + 146px);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 24px);
   margin: 0;
   padding: 9px 16px;
+  translate: -50% 0;
   border-radius: 15px;
   background: #fff;
   font-size: 15px;
@@ -1186,20 +1212,55 @@
   box-shadow: 0 3px 0 rgba(17, 58, 48, 0.35);
 }
 
-/* はじめての人に：ストライクゾーン（画面の上から69%）に、指をおくところ */
-.touchHere {
+/* 指をおくところ。ストライクゾーンの下なので、球もバットもかくれない（ほんとうは、画面のどこにおいてもいい） */
+.pad {
   position: absolute;
   left: 50%;
-  top: 69%;
-  width: 54px;
-  height: 54px;
-  margin: -27px 0 0 -27px;
-  border: 3px solid #fff;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.28);
-  box-shadow: 0 0 0 2px rgba(17, 58, 48, 0.35);
-  pointer-events: none;
+  top: 77%;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 40px);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 5px;
+  width: min(76%, 320px);
+  translate: -50% 0;
+  border: 2px dashed rgba(255, 255, 255, 0.55);
+  border-radius: 24px;
+  background: rgba(14, 44, 40, 0.52);
+  color: #fff;
+  transition: opacity 0.16s;
+}
+
+.pad[data-off] {
+  opacity: 0;
+}
+
+.pad svg {
+  width: 96px;
+  height: 60px;
+  overflow: visible;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pad circle {
+  fill: rgba(255, 255, 255, 0.26);
+  transform-origin: 48px 30px;
+}
+
+.pad path {
+  opacity: 0.75;
+}
+
+.pad[data-new] circle {
   animation: touchHere 1.3s ease-in-out infinite;
+}
+
+.pad small {
+  font-size: 13px;
 }
 
 @keyframes touchHere {
@@ -2358,22 +2419,38 @@
   /* 横長の画面では、案内がストライクゾーンにかぶらないように、左下へ */
   .tapHint {
     position: fixed;
+    top: auto;
     bottom: max(14px, env(safe-area-inset-bottom));
     left: max(14px, env(safe-area-inset-left));
+    width: auto;
     max-width: 205px;
+    translate: none;
   }
 
-  /* 振りかたのボタンは、右下へたてに */
-  .swings {
-    position: fixed;
+  /* 振りかたのボタンは右の上、指をおくところは右の下 */
+  .swings,
+  .hud[data-hand="left"] .swings {
+    top: 66px;
     right: max(12px, env(safe-area-inset-right));
-    bottom: max(12px, env(safe-area-inset-bottom));
-    grid-template-columns: 1fr;
+    left: auto;
     width: 122px;
   }
 
   .swings button {
     min-height: 40px;
+  }
+
+  .swings button br {
+    display: none;
+  }
+
+  .pad {
+    top: 214px;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
+    left: auto;
+    width: min(27%, 260px);
+    translate: none;
   }
 
   /* 打ち分けのしるしと風は、左上の「ひとやすみ」の下へ */
@@ -2382,8 +2459,14 @@
     top: calc(max(8px, env(safe-area-inset-top)) + 52px);
     left: max(10px, env(safe-area-inset-left));
     flex-direction: column;
-    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 7px;
     margin: 0;
+    padding: 0;
+  }
+
+  .hudRow > div {
+    justify-items: start;
   }
 
   .panel {
@@ -2460,7 +2543,7 @@
     transition-duration: 0.01ms !important;
   }
 
-  .touchHere {
+  .pad[data-new] circle {
     animation: none !important;
   }
 

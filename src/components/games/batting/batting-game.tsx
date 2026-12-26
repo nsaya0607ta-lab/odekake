@@ -45,7 +45,7 @@ const plateOf = (mode: GameMode, cage: Cage): string => (mode === "derby" ? "ダ
 const goalsOf = (mode: GameMode, cage: CageId): readonly number[] | null => (mode === "derby" ? DERBY_MEDALS : mode === "cage" ? cageOf(cage).medals : null);
 
 function firstHud(plan: Plan, cage: CageId, windText: string): HudState {
-  return { goals: goalsOf(plan.mode, cage), title: plan.title, mode: plan.mode, count: plan.count, outs: plan.outs, aim: plan.aim, swing: plan.swing, index: 0, pitch: null, released: false, balls: [], word: null, call: null, shout: null, slip: null, flying: false, holding: false, windText };
+  return { goals: goalsOf(plan.mode, cage), title: plan.title, mode: plan.mode, count: plan.count, outs: plan.outs, aim: plan.aim, hand: plan.hand, swing: plan.swing, index: 0, pitch: null, released: false, balls: [], word: null, call: null, shout: null, slip: null, flying: false, holding: false, swung: false, windText };
 }
 
 export function BattingGame({ userId, today, dogs }: { userId: string; today: string; dogs: DogPictures }) {
@@ -259,11 +259,11 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
       onIntro: () => change({ shout: { id: id(), text: "プレイボール！" } }),
       onReady: (index, pitch) => {
         const count = planRef.current?.plan.count;
-        change({ index, pitch, released: false, ...(count && index === count - 1 ? { shout: { id: id(), text: "ラスト1球！" } } : null) });
+        change({ index, pitch, released: false, swung: false, ...(count && index === count - 1 ? { shout: { id: id(), text: "ラスト1球！" } } : null) });
       },
       onRelease: () => change({ released: true, shout: null }),
-      // はじめての人への案内だけに使う
-      onHold: (on) => !saveRef.current.seen && change({ holding: on }),
+      onHold: (on) => change({ holding: on }),
+      onSwing: () => change({ swung: true }),
       onStyle: pickSwing,
       onHit: (contact, slip) => {
         if (distance.current) distance.current.textContent = "0";
@@ -347,7 +347,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
         <div
           className={styles.surface}
           role="application"
-          aria-label="打席。指をおいてバットを合わせ、はなすと振ります。矢印キーとスペースキーでも打てます"
+          aria-label="打席。画面の下に指をおき、すべらせてバットを合わせ、はなすと振ります。矢印キーとスペースキーでも打てます"
           tabIndex={-1}
           onPointerDown={(e) => {
             if (e.button > 0) return;
@@ -357,7 +357,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
           }}
           onPointerMove={(e) => {
             const [x, y] = point(e);
-            engine.current?.pointerMove(e.pointerId, x, y, e.pointerType === "mouse");
+            engine.current?.pointerMove(e.pointerId, x, y, e.timeStamp, e.pointerType === "mouse");
           }}
           onPointerUp={(e) => engine.current?.pointerUp(e.pointerId, e.timeStamp, false)}
           onPointerCancel={(e) => engine.current?.pointerUp(e.pointerId, e.timeStamp, true)}

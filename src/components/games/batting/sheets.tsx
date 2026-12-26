@@ -180,7 +180,7 @@ export function SettingsSheet({ save, onChange, onSound, onClose }: { save: Save
         value={save.aim}
         onPick={(aim) => onChange({ aim })}
         options={[
-          { id: "self", name: "ねらって打つ", lead: "指でバットの場所を合わせて、はなすと振る" },
+          { id: "self", name: "ねらって打つ", lead: "指をすべらせてバットを合わせ、はなすと振る" },
           { id: "auto", name: "かんたん", lead: "タップのタイミングだけ。点は3分の1" },
         ]}
       />
@@ -222,23 +222,23 @@ function TimingPicture({ hand }: { hand: Hand }) {
   );
 }
 
-/** ねらいの絵：ストライクゾーンと、バットの形。球は、しんのところに */
+/** ねらいの絵：上にストライクゾーンとバットの形、下に指をおくところ */
 function AimPicture({ hand }: { hand: Hand }) {
   return (
-    <svg viewBox="0 0 300 150" className={styles.howPicture} role="img" aria-label="ストライクゾーンに指をおくと、バットの形が出る">
-      <rect width="300" height="150" rx="14" fill="#8fce63" />
-      <path d="M0 96h300v40a14 14 0 0 1-14 14H14a14 14 0 0 1-14-14Z" fill="#d6a46c" />
-      <rect x="104" y="14" width="92" height="104" fill="rgba(255,255,255,.22)" stroke="#fff" strokeWidth="3" />
+    <svg viewBox="0 0 300 206" className={styles.howPicture} role="img" aria-label="ストライクゾーンの下に指をおいて、すべらせると、バットの形が動く">
+      <rect width="300" height="206" rx="14" fill="#8fce63" />
+      <path d="M0 74h300v118a14 14 0 0 1-14 14H14a14 14 0 0 1-14-14Z" fill="#4f9a78" />
+      <rect x="106" y="12" width="88" height="94" fill="rgba(255,255,255,.2)" stroke="#fff" strokeWidth="3" />
       <g transform={hand === "right" ? undefined : "translate(300 0) scale(-1 1)"}>
-        <g transform="rotate(5 160 66)">
-          <path d="M22 61.500q-6 0-6 5t6 5l70 1.500q26 7 60 7h42q12-1.500 12-13.500t-12-13.500h-42q-34 0-60 7Z" fill="#e2ab66" fillOpacity=".82" stroke="#fff6c4" strokeWidth="3" />
+        <g transform="translate(0 -7) rotate(5 160 66)">
+          <path d="M22 61.500q-6 0-6 5t6 5l70 1.500q26 7 60 7h42q12-1.500 12-13.500t-12-13.500h-42q-34 0-60 7Z" fill="#e2ab66" fillOpacity=".86" stroke="#fff6c4" strokeWidth="3" />
         </g>
       </g>
-      <circle cx="160" cy="59" r="11" fill="#fff" stroke="#17302c" strokeWidth="2" />
-      <path d="M153 51q5 8 0 16M167 51q-5 8 0 16" fill="none" stroke="#e0402f" strokeWidth="2" />
-      <g fill="#ffe3cf" stroke="#17302c" strokeWidth="2.500" strokeLinejoin="round">
-        <path d="M151 152v-52q0-9 9-9t9 9v30q12-1 20 5 5 4 5 17Z" />
-      </g>
+      <circle cx="160" cy="52" r="11" fill="#fff" stroke="#17302c" strokeWidth="2" />
+      <path d="M153 44q5 8 0 16M167 44q-5 8 0 16" fill="none" stroke="#e0402f" strokeWidth="2" />
+      <rect x="62" y="122" width="176" height="74" rx="16" fill="rgba(14,44,40,.4)" stroke="#fff" strokeWidth="2.500" strokeDasharray="7 6" />
+      <path d="M112 146l-10 9 10 9M188 146l10 9-10 9M141 136l9-8 9 8" fill="none" stroke="#fff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M141 206v-51q0-9 9-9t9 9v29q12-1 20 5 5 4 5 17Z" fill="#ffe3cf" stroke="#17302c" strokeWidth="2.500" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -250,7 +250,8 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
         <li>
           <b>指でバットを合わせて、はなすと振る</b>
           <AimPicture hand={save.hand} />
-          <p>ストライクゾーンに指をおくと、バットが横切る形が出ます。球がマシンをはなれると、来る場所に白い球のしるしが出るので、指をすべらせて合わせ、来た瞬間にはなします。<b>変化球では、しるしが曲がるほうへ動く</b>ので、追いかけよう。</p>
+          <p>ストライクゾーンの<b>下</b>に指をおくと、バットが横切る形が出ます。指をすべらせたぶんだけバットが動くので、球が指でかくれません。ゆっくり動かすと、こまかく合わせられます。</p>
+          <p>球がマシンをはなれると、来る場所に白い球のしるしが出ます。バットを合わせて、来た瞬間に指をはなします。<b>変化球では、しるしが曲がるほうへ動く</b>ので、追いかけよう。</p>
           <p>
             見えている形に球が重なれば当たり。まんなかに合わせると、するどいライナー。<b>球のすこし下</b>をたたくと、高く遠くへ飛びます。上をたたくとゴロ、下すぎると高いフライです。
           </p>
@@ -273,7 +274,7 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
               </div>
             ))}
           </dl>
-          <p>画面の下のボタンで切りかえます。速い球はミートで合わせて、金のボールはフルスイング、のように使い分けよう。</p>
+          <p>ストライクゾーンの横のボタンで切りかえます。速い球はミートで合わせて、金のボールはフルスイング、のように使い分けよう。</p>
         </li>
         <li>
           <b>左・まんなか・右へ、打ち分ける</b>

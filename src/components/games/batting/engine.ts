@@ -94,10 +94,19 @@ const HOME_LOOK = new THREE.Vector3(0, -0.5, -18);
 const FOV = 50;
 /** まだふれていないときの、バットの場所（m） */
 const AIM_HOME = { x: 0, y: 0.77 };
-/** 指でかくれないように、バットを指よりすこし上に出す（画面の px。低い画面では小さく） */
-const liftOf = (h: number) => Math.min(42, h * 0.06);
-/** ふれた所へバットが来るはんい（m）。これより外にふれたら、すべらせたぶんだけ動く */
-const NEAR = { x: 0.62, low: -0.1, high: 1.6 };
+/** たて長の画面では、ストライクゾーンの下に指をおく広さをつくるために、すこし下を向く */
+const TALL_LOOK_Y = -1.6;
+/**
+ * 指をすべらせたぶんだけ、バットが動く（指で球がかくれないように、ふれた場所には出さない）。
+ * 指 1px でバットが何 m 動くか。ゆっくり動かすと slow 倍でこまかく合わせられ、速く動かすと fast 倍で大きく動く。
+ * 画面の大きさではなく指の動きで決めるので、どの端末でも同じ手ごたえになる
+ */
+const SLIDE = { meter: 0.0034, slow: 1, fast: 1.75, from: 40, to: 380 };
+/**
+ * 指をはなすとき、ふれている面がすこしずれて、ねらいまで動くのを消す。
+ * 止まっていた指（still ms のあいだに 2px より動いていない）が、はなす前の time ms に slip px までだけ動いたら、ずれと見なす
+ */
+const LIFT = { time: 40, still: 70, slip: 6 };
 /** カメラがとびこえるもの：[x, z, 高さ, この近さまでは高く, この遠さからは気にしない] */
 const TALL = [[-15.5, -60.5, 19.5, 8, 24], [17, -60, 21.5, 8, 24], [0.6, -18.2, 4.6, 2.4, 9]] as const;
 
@@ -129,6 +138,7 @@ export class BattingEngine {
   private spot!: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   /** 打席からの見えかた（カメラが動いていても、指の場所をここから計算する） */
   private homeCam = new THREE.PerspectiveCamera(FOV, 1, 0.05, 100);
+  private homeLook = HOME_LOOK.clone();
   private ring!: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   private ringGoal!: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
 
@@ -207,8 +217,8 @@ export class BattingEngine {
   /** 振った瞬間のバットの場所 */
   private swungAim = { ...AIM_HOME };
   private readonly markPos = { x: 0, y: 0 };
-  /** おいている指。free は、すべらせたぶんだけ動かす。skip は、まえの打球を早送りするために押した指 */
-  private drag: { id: number; x: number; y: number; free: boolean; skip: boolean } | null = null;
+  /** おいている指。speed は指の速さ（px/秒）。trail は、すこし前のねらい。skip は、まえの打球を早送りするために押した指 */
+  private drag: { id: number; x: number; y: number; at: number; speed: number; mouse: boolean; skip: boolean; trail: { at: number; x: number; y: number; aimX: number; aimY: number }[] } | null = null;
   /** マウス・矢印キーでねらっている（ふれていなくても、バットの形を出す） */
   private steady = false;
   private held = false;
@@ -433,7 +443,8 @@ export class BattingEngine {
     this.camera.updateProjectionMatrix();
     this.homeCam.aspect = w / h;
     this.homeCam.position.copy(HOME_POS);
-    this.homeCam.lookAt(HOME_LOOK);
+    this.homeLook.y = h > w ? TALL_LOOK_Y : HOME_LOOK.y;
+    this.homeCam.lookAt(this.homeLook);
     this.homeCam.updateProjectionMatrix();
     this.homeCam.updateMatrixWorld();
     if (this.ready && this.phase === "lobby") this.goLobbyCamera(1);
@@ -465,35 +476,51 @@ export class BattingEngine {
       return;
     }
     this.steady = mouse;
-    const at = this.aimAt(x, y, mouse);
-    const near = mouse || (Math.abs(at.x) < NEAR.x && at.y > NEAR.low && at.y < NEAR.high);
-    this.drag = { id, x, y, free: !near, skip: over };
-    if (near) this.setAim(at.x, at.y);
+    // 指は、どこにおいてもいい。バットはゾーンのまんなかに出て、すべらせたぶんだけ動く
+    if (mouse) this.aimAt(x, y);
+    else this.aim = { ...AIM_HOME };
+    this.drag = { id, x, y, at: stamp, speed: 0, mouse, skip: over, trail: [] };
     this.tellHold();
   }
 
-  pointerMove(id: number, x: number, y: number, mouse: boolean): void {
+  pointerMove(id: number, x: number, y: number, stamp: number, mouse: boolean): void {
     if (this.plan?.aim !== "self" || this.paused) return;
     const d = this.drag;
     if (mouse && !d) {
       this.steady = true;
       this.tellHold();
     } else if (!d || d.id !== id) return;
-    if (d?.free) {
-      const k = (2 * HOME_POS.distanceTo(this.p.set(0, 0.8, 0)) * Math.tan((FOV * Math.PI) / 360)) / this.size.h;
-      this.setAim(this.aim.x + (x - d.x) * k, this.aim.y - (y - d.y) * k);
-      d.x = x;
-      d.y = y;
-    } else {
-      const at = this.aimAt(x, y, mouse);
-      this.setAim(at.x, at.y);
+    if (!d || d.mouse) {
+      this.aimAt(x, y);
+      return;
     }
+    const ms = Math.max(1, stamp - d.at);
+    d.trail.push({ at: d.at, x: d.x, y: d.y, aimX: this.aim.x, aimY: this.aim.y });
+    while (d.trail.length > 1 && d.trail[1]!.at <= stamp - LIFT.time - LIFT.still) d.trail.shift();
+    d.speed += ((Math.hypot(x - d.x, y - d.y) / ms) * 1000 - d.speed) * Math.min(1, ms / 40);
+    const k = SLIDE.meter * (SLIDE.slow + (SLIDE.fast - SLIDE.slow) * smooth(clamp((d.speed - SLIDE.from) / (SLIDE.to - SLIDE.from), 0, 1)));
+    this.setAim(this.aim.x + (x - d.x) * k, this.aim.y - (y - d.y) * k);
+    d.x = x;
+    d.y = y;
+    d.at = stamp;
+  }
+
+  /** 指をはなすときの小さなずれなら、はなす前のねらいにもどす */
+  private settle(stamp: number): void {
+    const d = this.drag!;
+    if (d.mouse || !d.trail.length || d.at <= stamp - LIFT.time) return;
+    const back = (ms: number) => d.trail.findLast((t) => t.at <= stamp - ms) ?? d.trail[0]!;
+    const before = back(LIFT.time);
+    const early = back(LIFT.time + LIFT.still);
+    const still = Math.hypot(before.x - early.x, before.y - early.y) <= 2;
+    if (still && Math.hypot(d.x - before.x, d.y - before.y) <= LIFT.slip) this.setAim(before.aimX, before.aimY);
   }
 
   /** 指をはなした：振る */
   pointerUp(id: number, stamp: number, cancel: boolean): void {
     const d = this.drag;
     if (!d || d.id !== id) return;
+    this.settle(stamp);
     this.release();
     if (cancel || this.paused) return;
     if (this.canSwing) this.swingAt(stamp);
@@ -550,12 +577,12 @@ export class BattingEngine {
     this.aim.y = clamp(y, 0.24, 1.3);
   }
 
-  /** 画面のその場所（指なら、すこし上）が、ホームベースの上のどこにあたるか */
-  private aimAt(x: number, y: number, mouse: boolean): { x: number; y: number } {
+  /** マウスは、指している場所にバットを出す */
+  private aimAt(x: number, y: number): void {
     const c = this.homeCam.position;
-    this.p.set((x / this.size.w) * 2 - 1, 1 - ((y - (mouse ? 0 : liftOf(this.size.h))) / this.size.h) * 2, 0.5).unproject(this.homeCam).sub(c);
+    this.p.set((x / this.size.w) * 2 - 1, 1 - (y / this.size.h) * 2, 0.5).unproject(this.homeCam).sub(c);
     const k = -c.z / Math.min(-1e-3, this.p.z);
-    return { x: c.x + this.p.x * k, y: c.y + this.p.y * k };
+    this.setAim(c.x + this.p.x * k, c.y + this.p.y * k);
   }
 
   private swingAt(stamp: number): void {
@@ -650,7 +677,7 @@ export class BattingEngine {
   private cut(): void {
     if (this.follow) {
       this.camPos.copy(HOME_POS).add(this.q.set(0, 0.22, 0.4));
-      this.camLook.copy(HOME_LOOK);
+      this.camLook.copy(this.homeLook);
       this.fov = FOV + 3;
     }
     this.follow = false;
@@ -1007,7 +1034,7 @@ export class BattingEngine {
     this.pitch = this.flight = null;
     this.go("done");
     this.camPos.copy(HOME_POS);
-    this.camLook.copy(HOME_LOOK);
+    this.camLook.copy(this.homeLook);
     this.fov = FOV;
     this.placeDog(DOG_HOME.x, DOG_HOME.z);
     this.setPose("cheer");
@@ -1348,11 +1375,11 @@ export class BattingEngine {
       let lookRate = 7;
       let fov = FOV;
       this.goalPos.copy(HOME_POS);
-      this.goalLook.copy(HOME_LOOK);
+      this.goalLook.copy(this.homeLook);
       if (this.phase === "intro" && !calm) {
         const k = smooth(clamp((this.since - 0.75) / 1.05, 0, 1));
         this.camPos.set(1.9 - k * 1.9, 1.35 + k * 0.4, -12.6 + k * 16);
-        this.camLook.lerpVectors(this.q.set(1.1, 1.35, -18), HOME_LOOK, k);
+        this.camLook.lerpVectors(this.q.set(1.1, 1.35, -18), this.homeLook, k);
         this.fov = 40 + k * 10;
       } else {
         const f = this.flight;
@@ -1485,10 +1512,8 @@ export class BattingEngine {
     const coming = self && this.phase === "pitch" && this.pt > 0 && !!this.pitch;
     this.spot.visible = review || coming;
     this.spot.material.opacity = review ? 1 : clamp(this.pt * 9, 0, 0.88);
-    // ふれていないときは、「ここにふれる」と、ゆっくり光らせる
-    const call = self && !holding && !review && !this.swung && !this.opts.calm ? 0.5 + 0.5 * Math.sin(this.fxNow * 5.2) : 0;
-    this.zoneMat.opacity = self ? 0.7 + call * 0.3 : 0.34;
-    this.edgeMat.opacity = self ? 0.38 + call * 0.25 : 0.12;
+    this.zoneMat.opacity = self ? 0.7 : 0.34;
+    this.edgeMat.opacity = self ? 0.38 : 0.12;
     const p = this.pitch;
     if (this.spot.visible) {
       const at = review ? p! : markAt(p!, this.pt, this.markPos);
