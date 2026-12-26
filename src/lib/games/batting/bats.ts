@@ -23,7 +23,7 @@ export type BatSpec = {
 
 export const BATS: readonly BatSpec[] = [
   { id: "wood", name: "木のバット", lead: "すなおな打ちごたえ。まずはこれ", power: 1, meet: 1, thick: 0.043, timing: 1, sound: "wood", need: 0, trail: ["#fff3d2", "#ffb45e"] },
-  { id: "metal", name: "金属バット", lead: "カキーンと、いい音。当てやすい", power: 0.985, meet: 1.12, thick: 0.045, timing: 1.05, sound: "metal", need: 3, trail: ["#f2fbff", "#7fc8ff"] },
+  { id: "metal", name: "金属バット", lead: "いちばん、カキーンとひびく。当てやすい", power: 0.985, meet: 1.12, thick: 0.045, timing: 1.05, sound: "metal", need: 3, trail: ["#f2fbff", "#7fc8ff"] },
   { id: "baguette", name: "フランスパン", lead: "フレンチだけに。かるくて、タイミングが広い", power: 0.965, meet: 1.02, thick: 0.053, timing: 1.16, sound: "bread", need: 6, trail: ["#fff0cf", "#e6a55a"] },
   { id: "daikon", name: "だいこん", lead: "太くて、当たりやすい。重たくて、あまり飛ばない", power: 0.975, meet: 1.18, thick: 0.063, timing: 0.96, sound: "daikon", need: 10, trail: ["#ffffff", "#9fd98a"] },
   { id: "bone", name: "ほね", lead: "フレブルが、じっと見ている", power: 1.02, meet: 0.98, thick: 0.041, timing: 0.99, sound: "bone", need: 14, trail: ["#ffffff", "#ffd9c2"] },

@@ -2,10 +2,12 @@
 import { GOLD_BALLS, ZONE } from "./config";
 import type { Pitch, PitchKind } from "./types";
 
-export type ThemeId = "hiru" | "yuyake" | "sakura" | "matsuri" | "yuki" | "hoshi";
-export type CageId = "c70" | "c90" | "cmix" | "c110" | "c130" | "c150";
+export type ThemeId = "hiru" | "yuyake" | "sakura" | "matsuri" | "yuki" | "hoshi" | "momiji";
+export type CageId = "c70" | "c90" | "cmix" | "c110" | "c130" | "c150" | "cany";
 
 type Mix = readonly (readonly [PitchKind, number])[];
+/** 球速（km/h）と、そのときのタイミングの広さ。あいだは、なめらかにつなぐ */
+type SpeedWindow = readonly (readonly [number, number])[];
 
 export type Cage = {
   id: CageId;
@@ -20,8 +22,10 @@ export type Cage = {
   mix: Mix;
   /** 球の散らばり（0 はいつもど真ん中、1 はストライクゾーンいっぱい） */
   spread: number;
-  /** タイミングの広さ（FAIR_WINDOW にかける） */
-  window: number;
+  /** タイミングの広さ（FAIR_WINDOW にかける）。表なら、1球ごとに球速で決まる */
+  window: number | SpeedWindow;
+  /** 速さを、球がマシンをはなれるまでかくす */
+  secret?: boolean;
   /** 銅・銀・金のメダルの点 */
   medals: readonly [number, number, number];
   /** むずかしさ（星の数 1〜5） */
@@ -35,9 +39,23 @@ export const CAGES: readonly Cage[] = [
   { id: "c110", label: "110", unit: "km/h", name: "夏まつり打席", lead: "ちょうちんの下で、ときどき変化球", theme: "matsuri", speed: [105, 115], mix: [["straight", 4], ["shoot", 1], ["slider", 1], ["curve", 1]], spread: 0.85, window: 1, medals: [5500, 21000, 60000], level: 3 },
   { id: "c130", label: "130", unit: "km/h", name: "雪あかり打席", lead: "息が白い夜の、するどい球", theme: "yuki", speed: [125, 135], mix: [["straight", 4], ["slider", 1], ["fork", 1], ["change", 1]], spread: 0.95, window: 0.94, medals: [4000, 14500, 47000], level: 4 },
   { id: "c150", label: "150", unit: "km/h", name: "満天の星打席", lead: "見えたときには、もう遅い", theme: "hoshi", speed: [145, 158], mix: [["straight", 5], ["fork", 1], ["slider", 1]], spread: 1, window: 0.88, medals: [3500, 12000, 43000], level: 5 },
+  // 球種も速さも、1球ごとにくじ引き。タイミングの広さは、その速さの打席と同じにする
+  { id: "cany", label: "ランダム", unit: "60〜155", name: "もみじ打席", lead: "球種も速さも、秋の空みたいに気まぐれ", theme: "momiji", speed: [72, 155], mix: [["straight", 10], ["curve", 3], ["slider", 3], ["fork", 3], ["shoot", 3], ["change", 3]], spread: 0.85, window: [[70, 1.35], [90, 1.16], [110, 1], [130, 0.94], [150, 0.88]], secret: true, medals: [4500, 16000, 50000], level: 5 },
 ];
 
 export const cageOf = (id: CageId): Cage => CAGES.find((c) => c.id === id) ?? CAGES[0]!;
+
+/** この球の、タイミングの広さ */
+export function windowOf(cage: Cage, pitch: Pick<Pitch, "speed">): number {
+  const w = cage.window;
+  if (typeof w === "number") return w;
+  const i = w.findIndex(([speed]) => speed >= pitch.speed);
+  if (i === 0) return w[0]![1];
+  if (i < 0) return w[w.length - 1]![1];
+  const [from, a] = w[i - 1]!;
+  const [to, b] = w[i]!;
+  return a + ((b - a) * (pitch.speed - from)) / (to - from);
+}
 
 /* ---------- 乱数と、配球 ---------- */
 
@@ -103,12 +121,15 @@ export const DERBY_MEDALS = [1, 3, 8] as const;
 
 export type Daily = { date: string; cage: Cage; pitches: Pitch[]; wind: { x: number; z: number }; windText: string };
 
+/** ランダムの打席（もみじ打席）が、きょうの20球にも出てくる日。それより前の日の球は、変えない */
+const DAILY_ALL_FROM = "2027-01-01";
 const WINDS = ["追い風", "向かい風", "左へ", "右へ"] as const;
 
 /** きょうの20球：みんな同じ打席・同じ配球・同じ風 */
 export function dailyOf(date: string, count: number): Daily {
   const rng = createRng(hashText(`batting:${date}`));
-  const cage = CAGES[Math.floor(rng() * CAGES.length)]!;
+  const pool = date < DAILY_ALL_FROM ? CAGES.filter((c) => c.id !== "cany") : CAGES;
+  const cage = pool[Math.floor(rng() * pool.length)]!;
   const seed = Math.floor(rng() * 2 ** 32);
   const way = Math.floor(rng() * 4);
   const power = 1 + Math.floor(rng() * 4);

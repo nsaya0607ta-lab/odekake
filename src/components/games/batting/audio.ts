@@ -2,7 +2,7 @@
  * わんこバッティングセンターの音（Web Audio でその場で作る。音のファイルは使わない）
  * =============================================================
  * ・バットごとの当たりの音、マシンの音、的の音、歓声、花火
- * ・打席ごとの曲と、その季節の音（うぐいす・ひぐらし・鈴虫・風など）
+ * ・打席ごとの曲と、その季節の音（うぐいす・ひぐらし・鈴虫・こおろぎ・風など）
  * ・音量はアプリの設定（BGM・タップ音のスライダー）にしたがう。遊んでいる間はアプリのBGMを止める
  */
 import { getAudioContext, resumeAudioContext } from "@/lib/audio-context";
@@ -12,7 +12,7 @@ import type { ThemeId } from "@/lib/games/batting/cages";
 import type { TargetId } from "@/lib/games/batting/types";
 import { DEFAULT_BGM_VOLUME, getBgmVolume, getTapVolume, SOUND_SETTINGS_EVENT, sliderToGain } from "@/lib/sound-settings";
 
-type Rig = { ac: AudioContext; master: GainNode; sfx: GainNode; bgm: GainNode; amb: GainNode; echo: DelayNode; noise: AudioBuffer };
+type Rig = { ac: AudioContext; master: GainNode; sfx: GainNode; bgm: GainNode; amb: GainNode; duck: GainNode; echo: DelayNode; noise: AudioBuffer };
 
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 const _ = null;
@@ -34,7 +34,27 @@ const SONGS: Record<ThemeId, Song> = {
   matsuri: { root: 57, beat: 0.235, lead: "flute", drums: "festival", swing: 0.22 },
   yuki: { root: 65, beat: 0.34, lead: "bell", drums: "none", swing: 0 },
   hoshi: { root: 59, beat: 0.28, lead: "bell", drums: "soft", swing: 0.08 },
+  momiji: { root: 64, beat: 0.255, lead: "flute", drums: "soft", swing: 0.2 },
 };
+
+/**
+ * 当たりの「キーン」。pitch はいちばん下の高さ（Hz）、ring は強さ、long は長さ（秒）。
+ * ほんものの金属バットは、2,000〜2,200Hz あたりの、ほぼ1つの澄んだ音がひびく。木のバットも、気もちよく鳴るようにしてある
+ */
+const RINGS: Record<BatSpec["sound"], { pitch: number; ring: number; long: number }> = {
+  wood: { pitch: 2080, ring: 0.82, long: 1.45 },
+  metal: { pitch: 2290, ring: 0.9, long: 1.85 },
+  gold: { pitch: 2560, ring: 0.85, long: 2.05 },
+  iron: { pitch: 1560, ring: 0.95, long: 1.7 },
+  bone: { pitch: 2760, ring: 0.7, long: 1 },
+  bread: { pitch: 1900, ring: 0.34, long: 0.7 },
+  daikon: { pitch: 1740, ring: 0.34, long: 0.7 },
+  negi: { pitch: 2460, ring: 0.4, long: 0.8 },
+};
+/** 「ーン」とのこる音：高さ（倍）・大きさ・長さ（倍）。1.5倍・2.5倍は、きれいにひびき合う高さ */
+const KEEN = [[1, 1, 1], [1.5, 0.6, 0.8], [2.5, 0.3, 0.45]] as const;
+/** はじめの「キ」：つつの形の金属がふるえるときの、にごった高い音。すぐに消える（高さは倍、長さは秒） */
+const CLANG = [[1.27, 0.5, 0.05], [2.83, 0.55, 0.16], [3.71, 0.4, 0.1], [4.6, 0.3, 0.08], [5.4, 0.24, 0.06]] as const;
 
 export class BattingAudio {
   private rig: Rig | null = null;
@@ -64,6 +84,7 @@ export class BattingAudio {
         const sfx = gain();
         const bgm = gain();
         const amb = gain();
+        const duck = gain();
         const comp = ac.createDynamicsCompressor();
         comp.threshold.value = -14;
         comp.ratio.value = 5;
@@ -81,14 +102,15 @@ export class BattingAudio {
         back.connect(echo);
         soft.connect(master);
         sfx.connect(master);
-        bgm.connect(master);
-        amb.connect(master);
+        bgm.connect(duck);
+        amb.connect(duck);
+        duck.connect(master);
         master.connect(comp);
         comp.connect(ac.destination);
         const noise = ac.createBuffer(1, Math.floor(ac.sampleRate * 2), ac.sampleRate);
         const d = noise.getChannelData(0);
         for (let i = 0; i < d.length; i += 1) d[i] = Math.random() * 2 - 1;
-        this.rig = { ac, master, sfx, bgm, amb, echo, noise };
+        this.rig = { ac, master, sfx, bgm, amb, duck, echo, noise };
         this.applyVolume();
         this.timer = window.setInterval(() => this.playAhead(), 90);
       } catch {
@@ -293,40 +315,73 @@ export class BattingAudio {
 
   /* ---------- 当たり ---------- */
 
+  /**
+   * 「カキーン」。硬い「カッ」のすぐあとに、澄んだ高い音が、球場に長くのこる。
+   * いい当たりほど大きく長くひびき、つまった当たりは、にぶい音だけになる
+   */
   hit(sound: BatSpec["sound"], quality: number, just: boolean): void {
     const q = Math.max(0.2, quality);
     const v = 0.3 + 0.7 * q;
-    const wet = just ? 0.62 : 0.2 + q * 0.2;
-    // どのバットにもある、当たった瞬間の「カッ」と、手ごたえ
-    this.puff(3600, 1500, 0.026, 0.62 * v, { q: 0.6, echo: wet * 0.6 });
-    this.tone(190, 74, 0.1, 0.5 * v);
-    const dull = q < 0.55;
-    const long = dull ? 0.4 : 1;
-    if (sound === "metal" || sound === "gold") {
-      this.ring([[1985, 0.8, 0.9 * long], [2960, 1, 0.75 * long], [4210, 0.55, 0.5 * long], [5630, 0.36, 0.34 * long], [7480, 0.18, 0.2]], 0.24 * v * (dull ? 0.6 : 1), wet);
-      if (sound === "gold") for (let i = 0; i < 5; i += 1) this.tone(mtof(81 + [0, 4, 7, 11, 14][i]!), mtof(81 + [0, 4, 7, 11, 14][i]!), 0.7, 0.055 * v, { delay: 0.03 + i * 0.045, echo: 0.5 });
+    const { pitch, ring, long } = RINGS[sound];
+    // どれだけ「キーン」とひびくか（0 はつまった当たり、1 はしんで打った当たり）
+    const clear = just ? 1 : Math.min(0.92, Math.max(0, (q - 0.3) / 0.6));
+    const wet = just ? 0.6 : 0.16 + clear * 0.3;
+
+    // カッ：硬いものどうしが当たる音と、手ごたえ
+    this.puff(2700, 1700, 0.014, 0.72 * v, { q: 0.7, echo: wet * 0.12, attack: 0.0008 });
+    this.puff(6400, 4200, 0.01, 0.4 * v * (0.3 + 0.7 * clear), { q: 0.6, attack: 0.0008 });
+    this.tone(1240, 1080, 0.032, 0.42 * v, { attack: 0.0008 });
+    this.tone(190, 72, 0.1, 0.46 * v);
+
+    // キーン：いちばん下の高さと、きれいにひびき合う 1.5倍・2.5倍。ほんの少しずれた音をかさねて、ふるえを出す
+    if (clear > 0) {
+      const power = ring * v * (0.12 + 0.88 * clear);
+      const dur = long * (0.16 + 0.84 * clear) * (just ? 1.3 : 1);
+      for (const [ratio, amp, stay] of KEEN) {
+        const f = pitch * ratio;
+        const vol = 0.3 * power * amp;
+        this.tone(f * 1.006, f, dur * stay, vol, { delay: 0.009, attack: 0.002, echo: wet });
+        this.tone(f * 1.0035, f * 1.0035, dur * stay * 0.8, vol * 0.45, { delay: 0.009, attack: 0.004 });
+      }
+      for (const [ratio, amp, stay] of CLANG) this.tone(pitch * ratio * 1.012, pitch * ratio, stay * (0.4 + 0.6 * clear), 0.26 * power * amp, { delay: 0.005, attack: 0.001, echo: wet * 0.3 });
+      if (clear > 0.45) this.duck(clear, dur);
+    }
+
+    this.batVoice(sound, v, clear, wet);
+  }
+
+  /** バットごとの、もともとの音（木・骨・パン・だいこん…） */
+  private batVoice(sound: BatSpec["sound"], v: number, clear: number, wet: number): void {
+    if (sound === "gold") {
+      for (let i = 0; i < 5; i += 1) this.tone(mtof(81 + [0, 4, 7, 11, 14][i]!), mtof(81 + [0, 4, 7, 11, 14][i]!), 0.7, 0.055 * v * clear, { delay: 0.05 + i * 0.045, echo: 0.5 });
     } else if (sound === "iron") {
-      this.tone(120, 44, 0.24, 0.6 * v);
-      this.ring([[612, 1, 0.95 * long], [1522, 0.8, 0.8 * long], [2480, 0.5, 0.55 * long], [3760, 0.3, 0.3]], 0.26 * v, wet);
+      this.tone(120, 44, 0.24, 0.38 * v);
+      this.ring([[612, 1, 0.7], [1010, 0.6, 0.5]], 0.2 * v, wet);
     } else if (sound === "bone") {
-      this.ring([[1130, 1, 0.17], [1790, 0.7, 0.13], [2670, 0.4, 0.08]], 0.4 * v, wet);
+      this.ring([[1130, 1, 0.14], [1790, 0.7, 0.1]], 0.3 * v, wet);
     } else if (sound === "bread") {
       this.puff(900, 380, 0.1, 0.5 * v, { q: 0.9, echo: wet * 0.5 });
       this.ring([[410, 1, 0.11], [690, 0.5, 0.07]], 0.4 * v, wet);
     } else if (sound === "daikon") {
       this.tone(330, 150, 0.17, 0.6 * v, { echo: wet });
       this.puff(1500, 600, 0.06, 0.3 * v, { q: 0.8 });
-      this.tone(760, 420, 0.06, 0.2 * v);
     } else if (sound === "negi") {
       this.puff(2400, 1200, 0.07, 0.55 * v, { q: 0.7, echo: wet });
       this.tone(520, 1150, 0.09, 0.26 * v, { echo: wet });
-    } else {
-      this.ring([[792, 1, 0.16 * long + 0.04], [1310, 0.8, 0.13 * long + 0.03], [2020, 0.45, 0.09], [3050, 0.24, 0.05]], 0.44 * v, wet);
+    } else if (sound === "wood") {
+      this.ring([[792, 1, 0.09], [1310, 0.7, 0.07]], 0.3 * v, wet * 0.6);
     }
-    if (just) {
-      this.puff(5200, 2200, 0.5, 0.075, { q: 0.6, echo: 0.5 });
-      this.tone(mtof(88), mtof(95), 0.4, 0.06, { echo: 0.5, delay: 0.02 });
-    }
+  }
+
+  /** いい当たりのあいだだけ、曲を小さくする */
+  private duck(clear: number, dur: number): void {
+    const rig = this.rig;
+    if (!rig) return;
+    const t = rig.ac.currentTime;
+    const g = rig.duck.gain;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(1 - 0.7 * clear, t, 0.008);
+    g.setTargetAtTime(1, t + 0.25 + dur * 0.35, 0.3);
   }
 
   bounce(speed: number): void {
@@ -631,6 +686,13 @@ export class BattingAudio {
       const base = 4150 + r() * 260;
       for (let k = 0; k < 2; k += 1) for (let i = 0; i < 13; i += 1) this.tone(base, base * 1.004, 0.045, 0.028 * Math.sin(((i + 1) / 14) * Math.PI), { delay: k * 0.62 + i * 0.038, dest });
       return 2.2 + r() * 2.2;
+    }
+    if (this.song === "momiji") {
+      // こおろぎ（コロコロコロ、リー）
+      const base = 3900 + r() * 260;
+      for (let i = 0; i < 9; i += 1) this.tone(base * 0.97, base, 0.05, 0.03 * Math.sin(((i + 2) / 11) * Math.PI), { delay: i * 0.066, dest });
+      for (let i = 0; i < 12; i += 1) this.tone(base * 1.02, base * 1.025, 0.03, 0.024 * (1 - i / 14), { delay: 0.64 + i * 0.026, dest });
+      return 2.6 + r() * 3;
     }
     // 雪の夜の、風
     this.puff(330, 520, 4.4, 0.075, { attack: 2, q: 1.8, dest });
