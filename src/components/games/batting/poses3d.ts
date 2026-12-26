@@ -72,13 +72,34 @@ const FIRE = pose({ hip: [0.03, 0.48, 0.86], hipTurn: [0.16, -0.05, 0.02], chest
 const DOWN = pose({ hip: [0.06, 0.5, 1.02], hipTurn: [0.42, 0.3, 0.02], chest: [0.62, 0.32, -0.05], head: [-0.72, -0.35, 0], handL: [0.38, 0.62, 0.74], handR: [0.3, 0.5, 1.5], footL: [0.1, 0.06, 1.2], footR: [-0.3, 0.42, 0.44], toe: [0.05, -0.3], tip: [0, 0.9] });
 export const GUARD = pose({ hip: [0, 0.46, 1.12], hipTurn: [0.24, 0, 0], chest: [0.22, 0, 0], head: [-0.34, 0, 0], handL: [0.28, 0.64, 1.5], handR: [-0.24, 0.6, 1.46], footL: [0.27, 0.06, 1.16], footR: [-0.27, 0.06, 1.12], toe: [0.25, -0.25] });
 
+/* サイドスロー：うでを横に、地面と平行に振る */
+const SIDE_DROP = pose({ hip: [0.01, 0.47, 0.36], hipTurn: [0.1, -H + 0.05, 0.1], chest: [0.16, -0.2, 0.14], head: [0.02, 1.5, 0], handL: [-0.02, 1.0, 0.94], handR: [-0.26, 0.62, -0.34], footL: [-0.02, 0.2, 0.86], footR: [0.02, 0.07, 0], toe: [-H + 0.5, -H], tip: [0.1, 0.1] });
+const SIDE_COCK = pose({ hip: [0.03, 0.44, 0.72], hipTurn: [0.1, -0.6, 0.12], chest: [0.06, -0.95, 0.24], head: [0, 1.3, -0.18], handL: [0.34, 0.92, 1.2], handR: [-0.52, 0.98, 0.02], footL: [0.12, 0.06, 1.2], footR: [0, 0.12, 0.04], toe: [-0.05, -H + 0.3], tip: [0, 0.5] });
+const SIDE_FIRE = pose({ hip: [0.04, 0.45, 0.86], hipTurn: [0.2, 0.02, 0.14], chest: [0.24, 0.2, 0.34], head: [-0.24, -0.1, -0.38], handL: [0.36, 0.8, 0.9], handR: [-0.86, 1.08, 1.14], footL: [0.12, 0.06, 1.2], footR: [-0.1, 0.16, 0.16], toe: [0.05, -0.7], tip: [0, 0.9] });
+const SIDE_DOWN = pose({ hip: [0.08, 0.48, 1.0], hipTurn: [0.34, 0.5, 0.06], chest: [0.4, 0.66, 0.1], head: [-0.5, -0.8, -0.1], handL: [0.4, 0.66, 0.66], handR: [0.5, 0.74, 1.46], footL: [0.14, 0.06, 1.2], footR: [-0.36, 0.3, 0.6], toe: [0.1, -0.2], tip: [0, 0.8] });
+/* アンダースロー：ひざをふかく曲げて、地面すれすれから */
+const UNDER_LIFT = pose({ hip: [0.02, 0.58, 0.06], hipTurn: [0.1, -H - 0.2, 0.05], chest: [0.24, -0.05, 0.06], head: [-0.2, 1.5, 0], handL: [-0.26, 0.98, 0.26], handR: [-0.22, 0.92, 0.17], footL: [-0.3, 0.5, 0.2], footR: [0.02, 0.06, -0.02], toe: [-H - 0.1, -H], tip: [0.5, 0] });
+const UNDER_DROP = pose({ hip: [0.01, 0.42, 0.36], hipTurn: [0.24, -H + 0.05, 0.16], chest: [0.5, -0.15, 0.2], head: [-0.4, 1.4, 0], handL: [0.02, 0.8, 0.98], handR: [-0.42, 0.92, -0.42], footL: [-0.02, 0.16, 0.88], footR: [0.02, 0.07, 0], toe: [-H + 0.5, -H], tip: [0.1, 0.1] });
+const UNDER_COCK = pose({ hip: [0.04, 0.36, 0.76], hipTurn: [0.24, -0.6, 0.26], chest: [0.32, -0.75, 0.46], head: [-0.3, 1.2, -0.5], handL: [0.44, 0.68, 1.22], handR: [-0.66, 0.6, 0.1], footL: [0.14, 0.06, 1.26], footR: [0, 0.1, 0.04], toe: [-0.05, -H + 0.3], tip: [0, 0.5] });
+const UNDER_FIRE = pose({ hip: [0.05, 0.36, 0.92], hipTurn: [0.28, 0.02, 0.3], chest: [0.4, 0.2, 0.62], head: [-0.42, -0.1, -0.8], handL: [0.48, 0.66, 0.92], handR: [-0.62, 0.4, 1.24], footL: [0.14, 0.06, 1.26], footR: [-0.12, 0.14, 0.14], toe: [0.05, -0.7], tip: [0, 0.9] });
+const UNDER_DOWN = pose({ hip: [0.08, 0.48, 1.02], hipTurn: [0.2, 0.4, 0.1], chest: [0.16, 0.5, 0.16], head: [-0.24, -0.6, -0.2], handL: [0.42, 0.66, 0.72], handR: [0.12, 1.24, 1.56], footL: [0.14, 0.06, 1.26], footR: [-0.34, 0.24, 0.56], toe: [0.1, -0.2], tip: [0, 0.8] });
+
+const MOTIONS = {
+  over: [LIFT, DROP, COCK, FIRE, DOWN],
+  side: [LIFT, SIDE_DROP, SIDE_COCK, SIDE_FIRE, SIDE_DOWN],
+  under: [UNDER_LIFT, UNDER_DROP, UNDER_COCK, UNDER_FIRE, UNDER_DOWN],
+} as const;
+
 /** t はふりかぶってからの秒、dur ははなすまでの長さ */
-export function pitching(t: number, dur: number): Pose {
-  return play([[0, SET], [dur * 0.4, LIFT], [dur * 0.68, DROP], [dur * 0.86, COCK], [dur, FIRE], [dur + 0.13, DOWN], [dur + 0.32, DOWN], [dur + 0.62, GUARD]], t);
+export function pitching(t: number, dur: number, form: keyof typeof MOTIONS = "over"): Pose {
+  const [lift, drop, cock, fire, down] = MOTIONS[form];
+  return play([[0, SET], [dur * 0.4, lift], [dur * 0.68, drop], [dur * 0.86, cock], [dur, fire], [dur + 0.13, down], [dur + 0.32, down], [dur + 0.62, GUARD]], t);
 }
-/** 投げる前。いきをして、すこしゆれる */
-export function setting(time: number): Pose {
+/** 投げる前。いきをして、すこしゆれる。glance（0〜1）は、ランナーを気にして、ちらっと見る */
+export function setting(time: number, glance = 0): Pose {
   const o = [...SET];
+  const look = Math.max(0, Math.sin(time * 1.15) - 0.62) / 0.38;
+  o[P.headTurn + 1]! -= Math.min(1, look * 2.2) * 1.15 * glance;
   o[1]! += Math.sin(time * 1.9) * 0.006;
   o[P.handL + 1]! += Math.sin(time * 1.9) * 0.012;
   o[P.handR + 1]! += Math.sin(time * 1.9) * 0.012;

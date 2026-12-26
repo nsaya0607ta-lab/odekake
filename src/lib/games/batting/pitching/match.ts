@@ -8,8 +8,8 @@ import { fly } from "../flight";
 import type { Contact, Flight, Hand, Pitch, PitchKind } from "../types";
 import { type Guess, type Past, react, type Reaction, think } from "./batter-ai";
 import { type Play, runPlay, type Runner } from "./defense";
-import { type Batter, type Team, teamOf, type TeamId } from "./teams";
-import { type Grade, isStrike, rest, throwBall, tire } from "./throwing";
+import { type Batter, type Side, type SideId, type Team, teamOf, TEAMS } from "./teams";
+import { type Arm, type FormId, type Grade, isStrike, PLAIN, rest, throwBall, type Thrown, tire } from "./throwing";
 
 /** 投げるイニングの数 */
 export const INNINGS = 3;
@@ -18,11 +18,18 @@ export const MERCY = 10;
 
 export type Tally = { pitches: number; strikes: number; ks: number; walks: number; hits: number; homers: number; perfect: number; top: number };
 
-export type Match = {
-  team: TeamId;
+/** 投げる人：利き手・投げかた・うでの力・投げられる球 */
+export type Mound = { hand: Hand; form: FormId; arm: Arm; kinds: readonly PitchKind[] };
+
+export type Match = Mound & {
+  /** 打つチーム */
+  team: SideId;
   seed: number;
-  hand: Hand;
-  kinds: readonly PitchKind[];
+  /** 何回まで投げるか・何点取られたらおわりか（表と裏のある試合では、game.ts がおわりを決めるので、どちらも無限） */
+  innings: number;
+  mercy: number;
+  /** 1つの回にこれだけ点が入ったら、アウトが3つでなくてもチェンジ */
+  cap: number;
   inning: number;
   outs: number;
   balls: number;
@@ -69,11 +76,13 @@ export type Turn = {
   before: { bases: (Runner | null)[]; outs: number; balls: number; strikes: number; inning: number };
 };
 
-export function newMatch(team: TeamId, seed: number, hand: Hand, kinds: readonly PitchKind[]): Match {
-  return { team, seed, hand, kinds, inning: 1, outs: 0, balls: 0, strikes: 0, bases: [null, null, null], runs: 0, line: [0], order: 0, stamina: 1, past: [], tally: { pitches: 0, strikes: 0, ks: 0, walks: 0, hits: 0, homers: 0, perfect: 0, top: 0 }, over: false };
+export function newMatch(team: SideId, seed: number, hand: Hand, kinds: readonly PitchKind[], more: Partial<Pick<Match, "form" | "arm" | "innings" | "mercy" | "cap">> = {}): Match {
+  return { team, seed, hand, kinds, form: "over", arm: PLAIN, innings: INNINGS, mercy: MERCY, cap: MERCY, ...more, inning: 1, outs: 0, balls: 0, strikes: 0, bases: [null, null, null], runs: 0, line: [0], order: 0, stamina: 1, past: [], tally: { pitches: 0, strikes: 0, ks: 0, walks: 0, hits: 0, homers: 0, perfect: 0, top: 0 }, over: false };
 }
 
-export const lineupOf = (m: Match): Team => teamOf(m.team);
+export const lineupOf = (m: Match): Side => teamOf(m.team);
+/** 相手のチーム（こちらが投げているとき） */
+export const foeOf = (m: Match): Team => TEAMS.find((t) => t.id === m.team) ?? TEAMS[0]!;
 export const batterOf = (m: Match): Batter => teamOf(m.team).lineup[m.order]!;
 const keyOf = (m: Match) => `${m.seed}:${m.tally.pitches}`;
 
@@ -82,11 +91,14 @@ export const guessOf = (m: Match): Guess => think(batterOf(m), m.kinds, m.past, 
 
 export type ThrowInput = { kind: PitchKind; aim: { x: number; y: number }; /** リリースのずれ（秒）。null は、はなしそこねた */ err: number | null };
 
+/** この投げかたで、どんな球になるか（打つ人の答えを待つあいだに、先に球だけを知りたいとき） */
+export const pitchOf = (m: Match, input: ThrowInput): Thrown => throwBall({ ...input, stamina: m.stamina, hand: m.hand, form: m.form, arm: m.arm });
+
 /** 1球投げる。swing に相手の人の振りを入れると、CPU の打者のかわりになる（対戦用） */
 export function throwPitch(m: Match, input: ThrowInput, swing?: (pitch: Pitch) => Reaction): { match: Match; turn: Turn } {
   const batter = batterOf(m);
   const guess = guessOf(m);
-  const { pitch, grade, miss, timing } = throwBall({ ...input, stamina: m.stamina, hand: m.hand });
+  const { pitch, grade, miss, timing } = pitchOf(m, input);
   const reaction = swing ? swing(pitch) : react(batter, pitch, guess, m.past, m, keyOf(m));
   const runner: Runner = { id: m.order, legs: batter.stats.legs };
   const flight = reaction.contact ? fly(reaction.contact.launch, { x: pitch.x, y: pitch.y, z: 0.12 }, { wind: { x: 0, z: 0 }, clock: 0, plain: true }) : null;
@@ -99,7 +111,7 @@ export function throwPitch(m: Match, input: ThrowInput, swing?: (pitch: Pitch) =
     bases: [...m.bases],
     line: [...m.line],
     past: [...m.past, { kind: pitch.kind, speed: pitch.speed, x: pitch.x, y: pitch.y, now: true, strikes: m.strikes, balls: m.balls }],
-    stamina: tire(m.stamina, pitch.kind, grade),
+    stamina: tire(m.stamina, pitch.kind, grade, m.form),
     tally: { ...m.tally, pitches: m.tally.pitches + 1, strikes: m.tally.strikes + (call === "ball" ? 0 : 1), perfect: m.tally.perfect + (grade === "perfect" ? 1 : 0), top: Math.max(m.tally.top, pitch.speed) },
   };
   let finish: Finish = null;
@@ -143,19 +155,19 @@ export function throwPitch(m: Match, input: ThrowInput, swing?: (pitch: Pitch) =
     n.order = (n.order + 1) % 9;
     n.past = n.past.map((p) => (p.now ? { ...p, now: false } : p)).slice(-24);
   }
-  if (n.outs >= 3) {
+  if (n.outs >= 3 || n.line[n.inning - 1]! >= n.cap) {
     change = true;
     n.outs = 0;
     n.balls = n.strikes = 0;
     n.bases = [null, null, null];
-    if (n.inning >= INNINGS) n.over = true;
+    if (n.inning >= n.innings) n.over = true;
     else {
       n.inning += 1;
       n.line.push(0);
       n.stamina = rest(n.stamina);
     }
   }
-  if (n.runs >= MERCY) n.over = true;
+  if (n.runs >= n.mercy) n.over = true;
   return {
     match: n,
     turn: { batter, guess, pitch, grade, miss, timing, reaction, contact: reaction.contact, flight, play, call, finish, scored, outs, pitches: 1 + m.past.filter((p) => p.now).length, change, before: { bases: m.bases, outs: m.outs, balls: m.balls, strikes: m.strikes, inning: m.inning } },

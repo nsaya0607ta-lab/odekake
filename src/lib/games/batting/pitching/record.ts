@@ -7,15 +7,17 @@
 import type { Hand, PitchKind } from "../types";
 import { paceOf } from "./batter-ai";
 import type { Match, Turn } from "./match";
-import { INNINGS } from "./match";
+import { foeOf, INNINGS } from "./match";
 import { TEAMS, teamOf, type TeamId } from "./teams";
-import { isStrike, throwOf, THROWS, type ThrowSpec } from "./throwing";
+import { type FormId, isStrike, throwOf, THROWS, type ThrowSpec } from "./throwing";
 
 export type TeamRecord = { runs: number; ks: number; plays: number };
 export type PitcherSave = {
   teams: Partial<Record<TeamId, TeamRecord>>;
   stamps: string[];
   hand: Hand;
+  /** 投げかた（オーバー・サイド・アンダー） */
+  form: FormId;
   /** リリースのタイミングを、おまかせにする */
   ease: boolean;
   team: TeamId;
@@ -23,7 +25,7 @@ export type PitcherSave = {
   seen: boolean;
 };
 
-export const emptyPitcher = (): PitcherSave => ({ teams: {}, stamps: [], hand: "right", ease: false, team: "neko", total: { games: 0, pitches: 0, ks: 0, shutouts: 0 }, seen: false });
+export const emptyPitcher = (): PitcherSave => ({ teams: {}, stamps: [], hand: "right", form: "over", ease: false, team: "neko", total: { games: 0, pitches: 0, ks: 0, shutouts: 0 }, seen: false });
 
 /* ---------- スタンプ ---------- */
 
@@ -57,8 +59,9 @@ export function shownPitcherMedal(save: PitcherSave, team: TeamId): PitcherMedal
   const now = r ? pitcherMedal(team, r.runs) : 0;
   return ([3, 2, 1] as const).find((m) => m === now || save.stamps.includes(`pm-${team}-${m}`)) ?? 0;
 }
-export const knows = (save: PitcherSave, t: ThrowSpec): boolean => save.stamps.length >= t.need;
-export const knownKinds = (save: PitcherSave): PitchKind[] => THROWS.filter((t) => knows(save, t)).map((t) => t.id);
+/** more は、試合のスタンプの数（球をおぼえる数に、いっしょに入る） */
+export const knows = (save: PitcherSave, t: ThrowSpec, more = 0): boolean => save.stamps.length + more >= t.need;
+export const knownKinds = (save: PitcherSave, more = 0): PitchKind[] => THROWS.filter((t) => knows(save, t, more)).map((t) => t.id);
 
 /* ---------- 試合のあいだの、おぼえ書き ---------- */
 
@@ -115,16 +118,18 @@ export type PitcherReport = { save: PitcherSave; best: boolean; before: TeamReco
 
 const better = (a: { runs: number; ks: number }, b: { runs: number; ks: number } | null) => !b || a.runs < b.runs || (a.runs === b.runs && a.ks > b.ks);
 
-export function recordMatch(save: PitcherSave, m: Match, d: Diary): PitcherReport {
-  const before = save.teams[m.team] ?? null;
+/** more は、試合のスタンプの数 */
+export function recordMatch(save: PitcherSave, m: Match, d: Diary, more = 0): PitcherReport {
+  const team = foeOf(m).id;
+  const before = save.teams[team] ?? null;
   const now = { runs: m.runs, ks: m.tally.ks };
   const best = better(now, before);
   const full = m.inning === INNINGS && m.over && m.line.length === INNINGS;
   const shut = full && m.runs === 0;
-  const medal = pitcherMedal(m.team, m.runs);
+  const medal = pitcherMedal(team, m.runs);
   const next: PitcherSave = {
     ...save,
-    teams: { ...save.teams, [m.team]: { ...(best ? now : { runs: before!.runs, ks: before!.ks }), plays: (before?.plays ?? 0) + 1 } },
+    teams: { ...save.teams, [team]: { ...(best ? now : { runs: before!.runs, ks: before!.ks }), plays: (before?.plays ?? 0) + 1 } },
     total: { games: save.total.games + 1, pitches: save.total.pitches + m.tally.pitches, ks: save.total.ks + m.tally.ks, shutouts: save.total.shutouts + (shut ? 1 : 0) },
   };
   const got = new Set([...save.stamps, ...d.feats]);
@@ -135,12 +140,12 @@ export function recordMatch(save: PitcherSave, m: Match, d: Diary): PitcherRepor
   add("p-nohit", shut && m.tally.hits === 0);
   add("p-perfect", shut && m.tally.hits === 0 && m.tally.walks === 0);
   add("p-teams", TEAMS.every((t) => next.teams[t.id]));
-  for (let i = 1; i <= medal; i += 1) add(`pm-${m.team}-${i}`, true);
+  for (let i = 1; i <= medal; i += 1) add(`pm-${team}-${i}`, true);
   next.stamps = PITCHER_STAMPS.map((s) => s.id).filter((id) => got.has(id));
   return {
     save: next, best, before, medal,
     newStamps: PITCHER_STAMPS.filter((s) => got.has(s.id) && !save.stamps.includes(s.id)),
-    newThrows: THROWS.filter((t) => t.need > save.stamps.length && t.need <= next.stamps.length),
+    newThrows: THROWS.filter((t) => !knows(save, t, more) && knows(next, t, more)),
   };
 }
 
@@ -159,6 +164,7 @@ export function parsePitcher(raw: unknown): PitcherSave {
   }
   if (Array.isArray(raw.stamps)) save.stamps = PITCHER_STAMPS.map((s) => s.id).filter((id) => (raw.stamps as unknown[]).includes(id));
   if (raw.hand === "left") save.hand = "left";
+  if (raw.form === "side" || raw.form === "under") save.form = raw.form;
   save.ease = raw.ease === true;
   if (TEAMS.some((t) => t.id === raw.team)) save.team = raw.team as TeamId;
   if (isObject(raw.total)) save.total = { games: count(raw.total.games, 1e6), pitches: count(raw.total.pitches, 1e8), ks: count(raw.total.ks, 1e7), shutouts: count(raw.total.shutouts, 1e6) };

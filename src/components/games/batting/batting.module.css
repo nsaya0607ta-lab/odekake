@@ -272,10 +272,10 @@
   filter: drop-shadow(0 2px 1px rgba(60, 30, 0, 0.28));
 }
 
-/* 打つか、投げるか */
+/* 打つ・投げる・試合 */
 .roles {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
   margin-bottom: 9px;
 }
@@ -2218,6 +2218,18 @@
   background: #fff;
   box-shadow: inset 0 0 0 2px var(--line);
   text-align: left;
+}
+
+/* 3つあるときは、たてにならべる */
+.choice[data-many] {
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.choice[data-many] button {
+  grid-template-columns: 5.4em 1fr;
+  align-items: center;
+  min-height: 52px;
 }
 
 .choice button[aria-pressed="true"] {

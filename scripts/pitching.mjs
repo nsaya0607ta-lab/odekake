@@ -5,6 +5,8 @@
  *   node scripts/pitching.mjs verify             … 決まりごとを確かめる（数字を変えたら必ず）
  *   node scripts/pitching.mjs bots [試合数(150)] [腕前] … 3つの腕前のボットに投げさせて、失点・三振・ヒットなどの平均を出す
  *   node scripts/pitching.mjs tricks [試合数(150)] … 同じ球ばかり投げるなどの、ずるい投げかたの強さ
+ *   node scripts/pitching.mjs games [試合数(80)] [回(3)] … CPU との試合（表は投げる・裏は打つ）。勝率・得点・失点・ホームランなど
+ *   node scripts/pitching.mjs forms [試合数(150)] … 投げかた3つ（オーバー・サイド・アンダー）の強さ
  *   node scripts/pitching.mjs show [チーム] [種] … 1試合の、1球ごとの記録を読む
  */
 import { load } from "./lib/load-ts.mjs";
@@ -17,6 +19,15 @@ const F = await load(`${dir}field.ts`);
 const D = await load(`${dir}defense.ts`);
 const B = await load(`${dir}batter-ai.ts`);
 const R = await load(`${dir}record.ts`);
+const P = await load(`${dir}pitcher-ai.ts`);
+const H = await load(`${dir}hands.ts`);
+const G = await load(`${dir}game.ts`);
+const GR = await load(`${dir}game-record.ts`);
+const L = await load(`${dir}game-log.ts`);
+const { batOf } = await load("lib/games/batting/bats.ts");
+const { swingOf } = await load("lib/games/batting/swings.ts");
+const K = await load("lib/games/batting/contact.ts");
+const C = await load("lib/games/batting/config.ts");
 const { createRng } = await load("lib/games/batting/cages.ts");
 const { fly, flightAt } = await load("lib/games/batting/flight.ts");
 const { pitchAt, pitchTime, markAt } = await load("lib/games/batting/pitch.ts");
@@ -82,9 +93,9 @@ export const TRICKS = {
   まんなか: only("straight", 0, 0.77),
 };
 
-export function playMatch(team, seed, bot, onTurn) {
+export function playMatch(team, seed, bot, onTurn, form = "over") {
   const r = createRng(seed * 7919 + 13);
-  let m = M.newMatch(team, seed, "right", ALL.slice(0, bot.kinds));
+  let m = M.newMatch(team, seed, "right", ALL.slice(0, bot.kinds), { form });
   let n = 0;
   while (!m.over && n < 400) {
     const { kind, aim } = bot.plan(m, r);
@@ -96,6 +107,76 @@ export function playMatch(team, seed, bot, onTurn) {
   }
   return m;
 }
+
+/* ---------- CPU との試合：打つほうのボット ---------- */
+
+/** 打つ腕前。はじめの8つは scripts/batting.mjs の SKILLS と同じ。chase は、ボール球を振ってしまう度合い */
+export const BATS = {
+  はじめて: { sd: 0.05, bias: 0.012, aim: 0.048, course: 0, low: 0, lag: 0.2, read: 0, chase: 0.55, bat: "wood" },
+  ふつう: { sd: 0.032, bias: 0.004, aim: 0.032, course: 0.3, low: 0.5, lag: 0.17, read: 0.35, chase: 0.34, bat: "metal" },
+  じょうず: { sd: 0.021, bias: 0, aim: 0.021, course: 0.65, low: 0.8, lag: 0.15, read: 0.65, chase: 0.17, bat: "bone" },
+};
+const outside = (x, y) => Math.max(Math.abs(x) - T.FRAME.x, T.FRAME.low - y, y - T.FRAME.high);
+
+/** 1球に、どう振るか。見のがすときは null */
+function hitter(pitch, m, k, r, last) {
+  const time = pitchTime(pitch);
+  const style = m.strikes === 2 ? "meet" : "normal";
+  const batter = M.batterOf(m);
+  const wide = K.fairWindow(H.matchWindow(pitch, batter), batOf(k.bat), swingOf(style));
+  const jump = last ? Math.sign(pitch.speed - last.speed) * Math.min(1, Math.max(0, Math.abs(pitch.speed - last.speed) - 30) / 50) : 0;
+  const wobble = (0.82 + 0.18 * (pitch.speed / 100)) * (pitch.kind === "straight" ? 1 : 1.18);
+  const err = K.bestTiming(pitch, "right") * wide * k.course + k.bias + (gauss(r) * (1 + 0.3 * Math.abs(jump)) + 0.6 * jump) * k.sd * wobble;
+  const seen = markAt(pitch, time + err - C.SWING_LEAD - k.lag);
+  const at = { x: seen.x + (pitch.x - seen.x) * k.read, y: seen.y + (pitch.y - seen.y) * k.read };
+  // 見きわめ：ボールに見えたら見おくる（うまい人ほど、よく見える）
+  const out = outside(at.x + gauss(r) * k.aim, at.y + gauss(r) * k.aim);
+  const want = out > 0 ? (m.strikes === 2 ? 1.3 : 1) * k.chase * Math.exp(-out / 0.12) : m.strikes === 2 ? 0.96 : m.balls === 3 ? 0.6 : 0.74;
+  if (r() > want) return null;
+  const late = k.aim * (0.7 + 0.3 * (pitch.speed / 100));
+  const pull = Math.min(0.5, late * 5);
+  return { err, aim: { x: at.x * (1 - pull) + gauss(r) * late * 1.3, y: at.y + (0.77 - at.y) * pull - C.BEST_DY * k.low + gauss(r) * late }, swing: style };
+}
+
+/** 1試合。name は腕前（投げるのも打つのも同じ腕前） */
+export function playGame(foe, seed, name, innings = 3, onTurn, form = "over") {
+  const r = createRng(seed * 6151 + 29);
+  const bot = BOTS[name];
+  const bat = BATS[name];
+  const ace = A.teamOf(foe).ace;
+  let g = G.newGame({ foe, seed, innings, hand: "right", form, kinds: ALL.slice(0, bot.kinds) });
+  const log = { v: L.LOG_VERSION, setup: { foe, seed, innings, hand: "right", form, kinds: ALL.slice(0, bot.kinds) }, bats: { mode: "self", hand: "right", bat: bat.bat }, moves: [] };
+  let d = GR.newGameDiary();
+  const thrown = [];
+  let n = 0;
+  while (!g.end && n < 900) {
+    const m = G.nowOf(g);
+    let out;
+    if (g.half === "top") {
+      const { kind, aim } = bot.plan(m, r);
+      const err = bot.bias + gauss(r) * bot.sigma;
+      const move = { kind, aim, err: Math.abs(err) > T.TOO_LATE ? null : err };
+      log.moves.push(move);
+      out = M.throwPitch(m, move);
+    } else {
+      const sign = P.callPitch(ace, m, thrown);
+      const { pitch } = M.pitchOf(m, sign);
+      const swing = hitter(pitch, m, bat, r, m.past[m.past.length - 1]);
+      log.moves.push(swing);
+      out = M.throwPitch(m, sign, (p) => H.swung(p, swing, M.batterOf(m), { hand: "right", mode: "self", bat: batOf(bat.bat) }));
+      thrown.push(out.turn);
+    }
+    const next = G.advance(g, out.match, out.turn);
+    d = GR.noteGame(d, g, out.turn, next);
+    onTurn?.(out.turn, g, next);
+    g = next;
+    n += 1;
+  }
+  return { g, d, n, log };
+}
+
+/** 項目のならび順によらずに比べるための文字 */
+const sorted = (v) => JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 
 /* ---------- 決まりごとの確かめ ---------- */
 
@@ -278,9 +359,9 @@ function verify() {
   check(new Set(R.PITCHER_STAMPS.map((s) => s.id)).size === R.PITCHER_STAMPS.length, "スタンプの id は、みんなちがう");
 
   /* バランス：うまいほど点を取られない・同じ球ばかりより、まぜるほうがいい（数字は bots・tricks で見る） */
-  const lost = (team, bot, games = 40) => {
+  const lost = (team, bot, games = 40, form = "over") => {
     let r = 0;
-    for (let i = 0; i < games; i += 1) r += playMatch(team, 500 + i, bot).runs;
+    for (let i = 0; i < games; i += 1) r += playMatch(team, 500 + i, bot, null, form).runs;
     return r / games;
   };
   for (const team of ["shiba", "kuma", "tora"]) {
@@ -292,6 +373,93 @@ function verify() {
     const v = lost("tora", bot);
     check(v > mixed, `とらの穴に「${name}」が強すぎる（${v.toFixed(2)} ／ まぜると ${mixed.toFixed(2)}）`);
   }
+
+  /* 投げかた：どれでも、ねらったところに来る。どれか1つが、いつも得にはならない */
+  for (const { id } of T.FORMS) for (const hand of ["right", "left"]) for (const kind of ALL) {
+    const { pitch } = T.throwBall({ kind, aim: { x: 0.2, y: 0.5 }, err: 0, stamina: 1, hand, form: id });
+    const end = pitchAt(pitch, pitchTime(pitch), { x: 0, y: 0, z: 0 });
+    check(Math.abs(end.x - 0.2) < 0.02 && Math.abs(end.y - 0.5) < 0.02 && Math.abs(end.z) < 0.02, `${id} ${hand} ${kind} が、ねらったところに来ない（${end.x.toFixed(2)}, ${end.y.toFixed(2)}, ${end.z.toFixed(2)}）`);
+  }
+  for (const name of ["ふつう", "じょうず"]) {
+    const by = T.FORMS.map((f) => ["shiba", "kuma", "tora"].reduce((n, team) => n + lost(team, BOTS[name], 60, f.id), 0));
+    check(Math.max(...by) < Math.min(...by) * 1.4, `${name}：投げかたで、差がつきすぎる（${by.map((v) => v.toFixed(2)).join(" / ")}）`);
+  }
+
+  /* CPU との試合 */
+  let games = GR.emptyGames();
+  let count = 0;
+  for (const team of A.TEAMS) for (const name of Object.keys(BATS)) for (let i = 0; i < 6; i += 1) {
+    count += 1;
+    const innings = i % 3 === 2 ? 1 : 3;
+    const form = T.FORMS[i % 3].id;
+    let last = null;
+    const { g, d, n, log } = playGame(team.id, 900 + i, name, innings, (t, was, now) => {
+      last = { t, was, now };
+      const m = G.nowOf(was);
+      check(m.outs < 3 && m.balls < 4 && m.strikes < 3, "カウントが、ふえすぎ");
+      if (!now.end) check((was.half !== now.half) === t.change, "チェンジのときだけ、表と裏が入れかわる");
+      if (was.half === "bottom") check(team.ace.kinds.some(([k]) => k === t.pitch.kind), "エースが、持っていない球を投げた");
+    }, form);
+    const { us, foe } = G.score(g);
+    const at = `${team.short}・${name}・${i}`;
+    check(!!g.end && n < 700, `${at}：試合が、おわらない`);
+    check(g.end.winner === (us > foe ? "us" : us < foe ? "foe" : "draw"), `${at}：勝ち負けと点が合わない`);
+    check(g.inning <= innings + G.EXTRA, `${at}：延長が長すぎる`);
+    if (g.end.winner === "draw") check(g.inning === innings + G.EXTRA, `${at}：延長のまえに、引き分け`);
+    if (g.end.how === "walkoff") check(g.half === "bottom" && us > foe && g.inning >= innings && last.t.scored > 0, `${at}：サヨナラ`);
+    if (g.end.how === "mercy") check(Math.abs(us - foe) >= G.GAP, `${at}：コールド`);
+    if (G.skipped(g)) check(us > foe && g.inning >= innings, `${at}：裏をやらないのは、勝っているときだけ`);
+    for (const half of ["top", "bottom"]) {
+      check(g[half].line.reduce((a, b) => a + b, 0) === g[half].runs, `${at}：回ごとの点の合計`);
+      check(g[half].line.every((v) => v < G.CAP + 4), `${at}：1つの回に、点が入りすぎ`);
+      check(G.lineOf(g, half).reduce((a, b) => a + (b ?? 0), 0) === g[half].runs, `${at}：スコアボード`);
+    }
+    // したことの記録から、まったく同じ試合ができる（とちゅうまででも）
+    const read = L.parseLog(JSON.stringify(log));
+    check(sorted(read) === sorted(log), `${at}：記録の、行って帰って`);
+    const again = L.replay(read);
+    check(!!again && JSON.stringify(again.game) === JSON.stringify(g) && JSON.stringify(again.diary) === JSON.stringify(d), `${at}：記録から、同じ試合にならない`);
+    const half = L.replay({ ...log, moves: log.moves.slice(0, Math.floor(n / 2)) });
+    check(!!half && !half.game.end && half.top.length + half.bottom.length === Math.floor(n / 2), `${at}：とちゅうから`);
+    const was = games;
+    const rep = GR.recordGameEnd(games, g, d);
+    games = rep.save;
+    check(was.stamps.every((s) => games.stamps.includes(s)) && games.stamps.length === was.stamps.length + rep.newStamps.length, "試合のスタンプは、へらない");
+    check(rep.firstWin === (g.end.winner === "us" && !(was.teams[team.id]?.win > 0)), "はじめての勝ち");
+  }
+  const sum = Object.values(games.teams).reduce((n, v) => n + v.win + v.lose + v.draw, 0);
+  check(sum === count, "勝ち・負け・引き分けの数");
+  check(JSON.stringify(parseSave(stringifySave({ ...emptySave(), game: games })).game) === JSON.stringify(games), "試合の記録の往復");
+  check(new Set(GR.GAME_STAMPS.map((s) => s.id)).size === GR.GAME_STAMPS.length, "試合のスタンプの id は、みんなちがう");
+  for (const raw of [undefined, null, 3, "x", [], { teams: 3, stamps: "g-first", row: "a", innings: 2 }, { teams: { neko: { win: -1 }, zzz: { win: 3 } }, stamps: ["zzz", 1], row: -4 }]) check(JSON.stringify(GR.parseGames(raw)) === JSON.stringify(GR.emptyGames()), `こわれた試合の記録 ${JSON.stringify(raw)}`);
+  const good = playGame("shiba", 5, "ふつう", 1).log;
+  for (const [what, text] of [["空", ""], ["なし", null], ["とちゅうで切れた", JSON.stringify(good).slice(0, 200)], ["前の決まり", JSON.stringify({ ...good, v: 0 })], ["知らない相手", JSON.stringify({ ...good, setup: { ...good.setup, foe: "zzz" } })], ["へんな1球", JSON.stringify({ ...good, moves: [{ kind: "straight", aim: { x: 99, y: 0 }, err: 0 }] })], ["持っていない球", JSON.stringify({ ...good, moves: [{ kind: "slow", aim: { x: 0, y: 0.7 }, err: 0 }] })]]) check(L.parseLog(text) === null, `こわれた「つづきから」（${what}）`);
+  check(L.replay({ ...good, moves: [null] }) === null, "表なのに、見のがし");
+  check(L.replay({ ...good, moves: [...good.moves, good.moves[0]] }) === null, "おわったあとの1球");
+  // 同じ状況なら、いつも同じ配球
+  for (const team of A.TEAMS) for (let i = 0; i < 40; i += 1) {
+    const m = { ...M.newMatch("wanko", i, team.ace.hand, team.ace.kinds.map(([k]) => k), { form: team.ace.form, arm: team.ace.arm }), balls: i % 4, strikes: i % 3 };
+    const sign = P.callPitch(team.ace, m, []);
+    check(JSON.stringify(sign) === JSON.stringify(P.callPitch(team.ace, m, [])), "配球が、毎回ちがう");
+    check(Math.abs(sign.aim.x) < 0.75 && sign.aim.y > 0.05 && sign.aim.y < 1.6, `${team.short} の球が、とんでもないところへ`);
+    const { pitch } = M.pitchOf(m, sign);
+    const batter = M.batterOf(m);
+    const hands = { hand: "right", mode: "self", bat: batOf("wood") };
+    check(H.swung(pitch, null, batter, hands).swing === null, "見のがし");
+    const swing = { err: 0, aim: { x: pitch.x, y: pitch.y - C.BEST_DY }, swing: "normal" };
+    const hit = H.swung(pitch, swing, batter, hands);
+    check(!!hit.contact && JSON.stringify(hit) === JSON.stringify(H.swung(pitch, swing, batter, hands)), "ぴったり振ったら、いつも同じ当たり");
+    check(H.swung(pitch, { ...swing, err: 0.4 }, batter, hands).contact === null, "おそすぎたら、空振り");
+  }
+  // うまいほど勝ち、相手が強いほど勝ちにくい
+  const wins = (foe, name) => {
+    let w = 0;
+    for (let i = 0; i < 24; i += 1) w += playGame(foe, 300 + i, name).g.end.winner === "us" ? 1 : 0;
+    return w / 24;
+  };
+  const table = A.TEAMS.map((t) => Object.keys(BATS).map((k) => wins(t.id, k)));
+  table.forEach(([a, b, c], i) => check(a <= b && b <= c, `${A.TEAMS[i].short} うまいほど、勝てる（${a.toFixed(2)} / ${b.toFixed(2)} / ${c.toFixed(2)}）`));
+  check(table[0][0] > 0.6 && table[4][1] < 0.4 && table[4][2] > 0.55, `はじめてでも、こねこには勝てる・とらは、むずかしい（${table.map((r) => r.map((v) => v.toFixed(2)).join("/")).join(" ")}）`);
 
   if (bad.length) {
     console.log(`だめ ${bad.length}こ（よし ${ok}こ）`);
@@ -329,6 +497,49 @@ else if (cmd === "bots" || cmd === "tricks") {
     const a = (v) => (v / games).toFixed(2);
     const p = (v, d) => (v / (d || 1)).toFixed(3);
     console.log([team.short, name, a(s.runs), a(s.ks), a(s.walks), a(s.hits), a(s.hr), a(s.n), p(s.hits, s.ab), p(s.hits - s.hr, s.inplay), p(s.ball, s.n), p(s.whiff, s.swings), p(s.foul, s.swings), Math.round(s.ev / (s.inplay + s.hr)), a(s.dp), a(s.xb), ...s.medal.map((v) => `${Math.round((v / games) * 100)}%`), Math.round(s.sec / games)].join("\t"));
+  }
+} else if (cmd === "forms") {
+  const games = Number(args[0]) || 150;
+  console.log("相手\t腕前\t投げかた\t失点\t三振\t四球\t本塁打\t球数\tのこりスタミナ");
+  for (const team of A.TEAMS) for (const [name, bot] of Object.entries(BOTS)) for (const f of T.FORMS) {
+    const s = { runs: 0, ks: 0, walks: 0, homers: 0, pitches: 0, left: 0 };
+    for (let i = 0; i < games; i += 1) {
+      const m = playMatch(team.id, i + 1, bot, null, f.id);
+      s.runs += m.runs;
+      s.left += m.stamina;
+      for (const k of ["ks", "walks", "homers", "pitches"]) s[k] += m.tally[k];
+    }
+    console.log([team.short, name, f.name, ...Object.values(s).map((v) => (v / games).toFixed(2))].join("\t"));
+  }
+} else if (cmd === "games") {
+  const games = Number(args[0]) || 80;
+  const innings = Number(args[1]) || 3;
+  console.log("相手\t腕前\t勝ち\t引分\t負け\t得点\t失点\t安打\tHR\t三振\t四球\t打率\t球速\tボール\t空振り\tファウル\t球数(投)\t球数(打)\t延長\tｻﾖﾅﾗ\tｺｰﾙﾄﾞ\t分");
+  for (const team of A.TEAMS) for (const name of Object.keys(BATS)) {
+    if (args[2] && args[2] !== name) continue;
+    const s = { w: 0, d: 0, l: 0, us: 0, foe: 0, h: 0, hr: 0, k: 0, bb: 0, ab: 0, v: 0, ball: 0, whiff: 0, foul: 0, sw: 0, top: 0, bot: 0, ex: 0, sa: 0, me: 0, sec: 0 };
+    for (let i = 0; i < games; i += 1) {
+      const { g } = playGame(team.id, i + 1, name, innings, (t, was) => {
+        s.sec += (was.half === "top" ? 4.2 : 3.6) + (t.play && t.call === "inplay" ? t.play.end : 0) + (t.finish ? 1.5 : 0) + (t.change ? 4 : 0);
+        if (was.half === "top") return void (s.top += 1);
+        s.bot += 1;
+        s.v += t.pitch.speed;
+        if (t.finish && t.finish !== "walk") s.ab += 1;
+        if (t.reaction.swing) s.sw += 1;
+        if (!T.isStrike(t.pitch)) s.ball += 1;
+        if (t.call === "swing") s.whiff += 1;
+        if (t.call === "foul") s.foul += 1;
+      });
+      const { us, foe } = G.score(g);
+      s.us += us; s.foe += foe; s.h += g.bottom.tally.hits; s.hr += g.bottom.tally.homers; s.k += g.bottom.tally.ks; s.bb += g.bottom.tally.walks;
+      s[{ us: "w", foe: "l", draw: "d" }[g.end.winner]] += 1;
+      if (g.inning > g.innings) s.ex += 1;
+      if (g.end.how === "walkoff") s.sa += 1;
+      if (g.end.how === "mercy") s.me += 1;
+    }
+    const a = (v) => (v / games).toFixed(1);
+    const p = (v, d = games) => `${Math.round((v / d) * 100)}%`;
+    console.log([team.short, name, p(s.w), p(s.d), p(s.l), a(s.us), a(s.foe), a(s.h), a(s.hr), a(s.k), a(s.bb), (s.h / s.ab).toFixed(3), Math.round(s.v / s.bot), p(s.ball, s.bot), p(s.whiff, s.sw), p(s.foul, s.sw), a(s.top), a(s.bot), p(s.ex), p(s.sa), p(s.me), a(s.sec / 60)].join("\t"));
   }
 } else if (cmd === "show") {
   const team = args[0] ?? "neko";

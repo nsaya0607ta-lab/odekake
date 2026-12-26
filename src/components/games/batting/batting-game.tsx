@@ -6,7 +6,7 @@ import { batOf } from "@/lib/games/batting/bats";
 import { CAGES, cageOf, cagePitches, dailyOf, DERBY_MEDALS, derbyPitch, derbyWindow, windowOf, type Cage, type CageId, type ThemeId } from "@/lib/games/batting/cages";
 import { teamOf } from "@/lib/games/batting/pitching/teams";
 import { DERBY_OUTS, DERBY_OUTS_EASY, GAME_BALLS, targetOf } from "@/lib/games/batting/config";
-import { countHomers, dailyStreak, emptySave, oldSaveKey, parseSave, recordGame, saveKey, shownMedal, STAMPS, stringifySave, sumPoints, type GameMode, type Medal, type SaveData } from "@/lib/games/batting/progress";
+import { countHomers, dailyStreak, emptySave, oldSaveKey, parseSave, recordGame, saveKey, shownMedal, stampsFor, stringifySave, sumPoints, type GameMode, type Medal, type SaveData } from "@/lib/games/batting/progress";
 import { formatPoints } from "@/lib/games/batting/score";
 import type { SwingId } from "@/lib/games/batting/swings";
 import type { BallResult, BatId } from "@/lib/games/batting/types";
@@ -15,21 +15,26 @@ import { BattingAudio } from "./audio";
 import styles from "./batting.module.css";
 import { DuelHud } from "./duel-hud";
 import { DuelLobby, type DuelSheetId } from "./duel-lobby";
-import { DuelResult } from "./duel-result";
-import { PitcherHowSheet, PitcherStampSheet, ThrowSheet } from "./duel-sheets";
+import { GameResult, MoundResult } from "./duel-result";
+import { GameHowSheet, GameStampSheet, PitcherHowSheet, PitcherStampSheet, ThrowSheet } from "./duel-sheets";
 import type { BattingEngine, EngineEvents, Plan, ReplayInfo } from "./engine";
 import { useBackGuard, useTouchGuard } from "./guard";
 import { hitWord, Hud, ReplayView, type HudState } from "./hud";
 import type { DogPictures } from "./poses";
 import { ResultCard, type Finished } from "./result";
-import { BatSheet, HowSheet, PitcherSettingsSheet, SettingsSheet, StampSheet, Volumes } from "./sheets";
+import { BatSheet, HowSheet, SettingsSheet, StampSheet, Volumes } from "./sheets";
 import { BatPicture, Icon, MEDAL_NAME, MedalRow, Sheet } from "./ui";
 import { useDuel } from "./use-duel";
 
 type Screen = "loading" | "lobby" | "play" | "result" | "broken";
 type SheetId = "bats" | "stamps" | "settings" | "how" | "pause" | DuelSheetId | null;
-/** 打つ（打席）か、投げる（マウンド）か */
-type Role = "bat" | "pitch";
+/** 打つ（打席）・投げる（マウンド）・試合（表と裏） */
+type Role = "bat" | "pitch" | "game";
+const ROLES: { id: Role; name: string }[] = [
+  { id: "bat", name: "打つ" },
+  { id: "pitch", name: "投げる" },
+  { id: "game", name: "試合" },
+];
 
 /** 打席カードの空の色 */
 const SKY: Record<ThemeId, string> = {
@@ -101,7 +106,8 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
   );
 
   const cage = cageOf(save.cage);
-  const theme = role === "pitch" ? teamOf(save.pitcher.team).theme : themeOf(mode, cage, today);
+  const dueling = role !== "bat";
+  const theme = dueling ? teamOf(save.pitcher.team).theme : themeOf(mode, cage, today);
   const plate = plateOf(mode, mode === "daily" ? dailyOf(today, GAME_BALLS).cage : cage);
   const lookRef = useRef({ theme, plate });
   lookRef.current = { theme, plate };
@@ -110,7 +116,10 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     setSheet(null);
     setScreen("result");
   }, []);
-  const duel = useDuel({ engine, audio, saveRef, update, onEnd: duelEnd });
+  /** 試合で振りかたを変えたとき（中身は、下の pickSwing） */
+  const styleRef = useRef<(id: SwingId) => void>(() => {});
+  const duelStyle = useCallback((id: SwingId) => styleRef.current(id), []);
+  const duel = useDuel({ userId, engine, audio, saveRef, update, onEnd: duelEnd, onStyle: duelStyle });
   const { drop } = duel;
 
   /* ---------- 3Dと音の用意 ---------- */
@@ -215,41 +224,50 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     begin({ cage: c.id, windText: daily?.windText ?? "", theme: c.theme, plan: { ...common, mode, title: daily ? "きょうの20球" : c.name, plate: plateOf(mode, c), count: GAME_BALLS, outs: 0, pitchOf: (i) => pitches[i]!, windowOf: (_, pitch) => windowOf(c, pitch), wind: daily?.wind ?? { x: 0, z: 0 }, ring: c.level === 1, secret: !!c.secret } });
   }, [begin, mode, today]);
 
+  const { duel: duelRef, open: openDuel, close: closeDuel, show: showDuel, start: startDuel, rest: restDuel, pickStyle } = duel;
   /** 振りかたを変える（つぎに遊ぶときも、同じ振りかたから） */
   const pickSwing = useCallback(
     (id: SwingId) => {
       if (saveRef.current.swing === id) return;
       audio.current?.tap();
       engine.current?.setStyle(id);
+      pickStyle(id);
       update((s) => ({ ...s, swing: id }));
       setHud((h) => (h ? { ...h, swing: id } : h));
     },
-    [update],
+    [pickStyle, update],
   );
+  styleRef.current = pickSwing;
 
-  /* ---------- 投げる ---------- */
+  /* ---------- 投げる・試合 ---------- */
 
-  const { duel: duelRef, open: openDuel, close: closeDuel, show: showDuel, start: startDuel, rest: restDuel } = duel;
   const pickRole = useCallback(
     (next: Role) => {
       setRole(next);
-      if (next === "pitch") void openDuel().catch(() => setScreen("broken"));
-      else closeDuel();
+      if (next === "bat") closeDuel();
+      else void openDuel().catch(() => setScreen("broken"));
     },
     [openDuel, closeDuel],
   );
-  const pitch = useCallback(() => {
-    const next = teamOf(saveRef.current.pitcher.team).theme;
-    audio.current?.ensure();
-    audio.current?.setPaused(false);
-    audio.current?.setSong(next);
-    engine.current?.setPaused(false);
-    engine.current?.setTheme(next, true);
-    setNewcomer(!saveRef.current.pitcher.seen);
-    setSheet(null);
-    setScreen("play");
-    startDuel();
-  }, [startDuel]);
+  /** more は、とちゅうの試合のつづきから */
+  const playDuel = useCallback(
+    (more: boolean) => {
+      const s = saveRef.current;
+      audio.current?.ensure();
+      audio.current?.setPaused(false);
+      engine.current?.setPaused(false);
+      const team = startDuel(role === "game" ? "game" : "mound", more);
+      if (!team) return;
+      const next = teamOf(team).theme;
+      audio.current?.setSong(next);
+      engine.current?.setTheme(next, true);
+      setNewcomer(role === "game" ? !s.game.seen : !s.pitcher.seen);
+      setSheet(null);
+      setScreen("play");
+    },
+    [role, startDuel],
+  );
+  const freshDuel = useCallback(() => playDuel(false), [playDuel]);
 
   const toLobby = useCallback(() => {
     planRef.current = null;
@@ -260,18 +278,18 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     setFinished(null);
     audio.current?.setPaused(false);
     engine.current?.setPaused(false);
-    if (role === "pitch") showDuel();
+    if (dueling) showDuel();
     else engine.current?.lobby();
     setScreen("lobby");
-  }, [role, showDuel]);
+  }, [dueling, showDuel]);
 
   const pause = useCallback(() => {
-    if (role === "pitch") restDuel();
+    if (dueling) restDuel();
     else if (!planRef.current) return;
     engine.current?.setPaused(true);
     audio.current?.setPaused(true);
     setSheet("pause");
-  }, [role, restDuel]);
+  }, [dueling, restDuel]);
 
   const resume = useCallback(() => {
     setSheet(null);
@@ -363,7 +381,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
 
   useEffect(() => {
     if (screen !== "play" || sheet) return;
-    const hand = role === "pitch" ? duelRef.current : engine.current;
+    const hand = dueling ? duelRef.current : engine.current;
     const down = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.code === "KeyP") {
         e.preventDefault();
@@ -381,10 +399,12 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  }, [screen, sheet, pause, role, duelRef]);
+  }, [screen, sheet, pause, dueling, duelRef]);
 
   /** いま、指やキーで動かすもの */
-  const hands = () => (role === "pitch" ? duel.duel.current : engine.current);
+  const hands = () => (dueling ? duel.duel.current : engine.current);
+  /** 試合の裏は、打席 */
+  const mound = dueling && duel.hud?.game?.half !== "bottom";
 
   const point = (e: ReactPointerEvent) => {
     const r = canvas.current!.getBoundingClientRect();
@@ -401,7 +421,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
         <div
           className={styles.surface}
           role="application"
-          aria-label={role === "pitch" ? "マウンド。画面の下に指をおき、すべらせてねらい、はなすとふりかぶります。わっかが重なったらタップで投げます。矢印キーとスペースキーでも投げられます" : "打席。画面の下に指をおき、すべらせてバットを合わせ、はなすと振ります。矢印キーとスペースキーでも打てます"}
+          aria-label={mound ? "マウンド。画面の下に指をおき、すべらせてねらい、はなすとふりかぶります。わっかが重なったらタップで投げます。矢印キーとスペースキーでも投げられます" : "打席。画面の下に指をおき、すべらせてバットを合わせ、はなすと振ります。矢印キーとスペースキーでも打てます"}
           tabIndex={-1}
           onPointerDown={(e) => {
             if (e.button > 0) return;
@@ -451,12 +471,20 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
             pickRole(r);
           }}
           duel={
-            role === "pitch" ? (
+            dueling ? (
               <DuelLobby
-                save={save.pitcher}
+                key={role}
+                kind={role === "game" ? "game" : "mound"}
+                save={save}
                 ready={duel.ready}
                 faces={duel.faces}
+                pictures={pictures}
                 sky={SKY}
+                resume={duel.resume}
+                onInnings={(innings) => {
+                  ding();
+                  update((s) => ({ ...s, game: { ...s.game, innings } }));
+                }}
                 onTeam={(team) => {
                   ding();
                   update((s) => ({ ...s, pitcher: { ...s.pitcher, team } }));
@@ -466,7 +494,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
                   ding();
                   setSheet(s);
                 }}
-                onStart={pitch}
+                onStart={playDuel}
               />
             ) : null
           }
@@ -488,8 +516,9 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
 
       {screen === "play" && hud && !replay ? <Hud s={hud} distance={distance} onPause={pause} onSwing={pickSwing} newcomer={newcomer} /> : null}
       {replay ? <ReplayView info={replay} distance={distance} onSkip={() => engine.current?.skipReplay()} /> : null}
-      {screen === "play" && role === "pitch" && duel.hud ? <DuelHud s={duel.hud} newcomer={newcomer} onPause={pause} onKind={duel.pick} /> : null}
-      {screen === "result" && role === "pitch" && duel.finished ? <DuelResult key={duel.finished.key} f={duel.finished} audio={audio.current} onAgain={pitch} onLobby={toLobby} /> : null}
+      {screen === "play" && dueling && duel.hud ? <DuelHud s={duel.hud} faces={duel.faces} newcomer={newcomer} onPause={pause} onKind={duel.pick} onSwing={pickSwing} /> : null}
+      {screen === "result" && dueling && duel.finished?.type === "mound" ? <MoundResult key={duel.finished.key} f={duel.finished} audio={audio.current} onAgain={freshDuel} onLobby={toLobby} /> : null}
+      {screen === "result" && dueling && duel.finished?.type === "game" ? <GameResult key={duel.finished.key} f={duel.finished} audio={audio.current} pictures={pictures} onAgain={freshDuel} onLobby={toLobby} /> : null}
       {screen === "result" && role === "bat" && finished ? <ResultCard key={finished.key} f={finished} audio={audio.current} pictures={pictures} hidden={watching} onWatch={again ? watch : null} onAgain={start} onLobby={toLobby} /> : null}
 
       {sheet === "bats" ? (
@@ -505,32 +534,36 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
       ) : null}
       {sheet === "stamps" ? <StampSheet save={save} onClose={closeSheet} /> : null}
       {sheet === "how" ? <HowSheet save={save} onClose={closeSheet} /> : null}
-      {sheet === "throws" ? <ThrowSheet save={save.pitcher} onClose={closeSheet} /> : null}
+      {sheet === "throws" ? <ThrowSheet save={save.pitcher} more={save.game.stamps.length} onClose={closeSheet} /> : null}
       {sheet === "p-stamps" ? <PitcherStampSheet save={save.pitcher} onClose={closeSheet} /> : null}
       {sheet === "p-how" ? <PitcherHowSheet onClose={closeSheet} /> : null}
-      {sheet === "settings" && role === "pitch" ? (
-        <PitcherSettingsSheet
-          save={save.pitcher}
+      {sheet === "g-stamps" ? <GameStampSheet save={save.game} onClose={closeSheet} /> : null}
+      {sheet === "g-how" ? <GameHowSheet onClose={closeSheet} /> : null}
+      {sheet === "settings" ? (
+        <SettingsSheet
+          save={save}
+          bat={role !== "pitch"}
+          mound={dueling}
           onSound={ding}
-          onChange={(part) => {
+          onBat={(part) => update((s) => ({ ...s, ...part }))}
+          onMound={(part) => {
             update((s) => ({ ...s, pitcher: { ...s.pitcher, ...part } }));
             showDuel();
           }}
           onClose={closeSheet}
         />
       ) : null}
-      {sheet === "settings" && role === "bat" ? <SettingsSheet save={save} onSound={ding} onChange={(part) => update((s) => ({ ...s, ...part }))} onClose={closeSheet} /> : null}
       {sheet === "pause" ? (
         <Sheet title="ひとやすみ" onClose={resume}>
           <div className={styles.pauseButtons}>
             <button type="button" className={styles.mainButton} onClick={resume}>
               つづける
             </button>
-            <button type="button" className={styles.subButton} onClick={role === "pitch" ? pitch : start}>
+            <button type="button" className={styles.subButton} onClick={dueling ? freshDuel : start}>
               はじめから
             </button>
             <button type="button" className={styles.subButton} onClick={toLobby}>
-              {role === "pitch" ? "やめて、相手をえらぶ" : "やめて、打席をえらぶ"}
+              {role === "game" ? "やめる（あとで、つづきから）" : dueling ? "やめて、相手をえらぶ" : "やめて、打席をえらぶ"}
             </button>
           </div>
           <Volumes onSound={ding} />
@@ -542,7 +575,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
 
 /* ---------- ロビー ---------- */
 
-function Lobby({ save, mode, today, ready, pictures, role, duel, onRole, onMode, onCage, onSheet, onStart }: { save: SaveData; mode: GameMode; today: string; ready: boolean; pictures: Map<BatId, string>; role: Role; /** 「投げる」のときの中身 */ duel: ReactNode; onRole: (r: Role) => void; onMode: (m: GameMode) => void; onCage: (id: CageId) => void; onSheet: (s: SheetId) => void; onStart: () => void }) {
+function Lobby({ save, mode, today, ready, pictures, role, duel, onRole, onMode, onCage, onSheet, onStart }: { save: SaveData; mode: GameMode; today: string; ready: boolean; pictures: Map<BatId, string>; role: Role; /** 「投げる」「試合」のときの中身 */ duel: ReactNode; onRole: (r: Role) => void; onMode: (m: GameMode) => void; onCage: (id: CageId) => void; onSheet: (s: SheetId) => void; onStart: () => void }) {
   const row = useRef<HTMLDivElement>(null);
   const daily = useMemo(() => dailyOf(today, GAME_BALLS), [today]);
   const bat = batOf(save.bat);
@@ -568,20 +601,19 @@ function Lobby({ save, mode, today, ready, pictures, role, duel, onRole, onMode,
           <small>わんこ</small>
           <span>バッティングセンター</span>
         </h1>
-        <button type="button" className={styles.roundButton} onClick={() => onSheet("settings")} aria-label={role === "pitch" ? "投げかた・音" : "打ちかた・音"}>
+        <button type="button" className={styles.roundButton} onClick={() => onSheet("settings")} aria-label={role === "bat" ? "打ちかた・音" : role === "pitch" ? "投げかた・音" : "投げかた・打ちかた・音"}>
           <Icon name="gear" />
         </button>
       </header>
 
       <section className={styles.panel} aria-label="受付">
-        <div className={styles.roles} role="group" aria-label="打つか、投げるか">
-          <button type="button" aria-pressed={role === "bat"} onClick={() => role === "bat" || onRole("bat")} disabled={!ready}>
-            打つ
-          </button>
-          <button type="button" aria-pressed={role === "pitch"} onClick={() => role === "pitch" || onRole("pitch")} disabled={!ready}>
-            投げる
-            {save.pitcher.seen ? null : <i>NEW</i>}
-          </button>
+        <div className={styles.roles} role="group" aria-label="遊びをえらぶ">
+          {ROLES.map((r) => (
+            <button key={r.id} type="button" aria-pressed={role === r.id} onClick={() => role === r.id || onRole(r.id)} disabled={!ready}>
+              {r.name}
+              {(r.id === "pitch" && !save.pitcher.seen) || (r.id === "game" && !save.game.seen) ? <i>NEW</i> : null}
+            </button>
+          ))}
         </div>
         {duel ?? (
           <>
@@ -657,7 +689,7 @@ function Lobby({ save, mode, today, ready, pictures, role, duel, onRole, onMode,
                   <small>スタンプ</small>
                   <b>
                     {save.stamps.length}
-                    <em>/{STAMPS.length}</em>
+                    <em>/{stampsFor(save).length}</em>
                   </b>
                 </span>
               </button>

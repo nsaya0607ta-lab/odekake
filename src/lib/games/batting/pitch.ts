@@ -72,5 +72,11 @@ export function markAt(p: Pitch, t: number, out: { x: number; y: number } = { x:
   return out;
 }
 
+/** どれだけ曲がったか（cm）。side は横、drop はたて（落ちるほうがプラス） */
+export function bendOf(p: Pitch): { side: number; drop: number } {
+  const at = markAt(p, 0);
+  return { side: Math.round(Math.abs(p.x - at.x) * 100), drop: Math.round((at.y - p.y) * 100) };
+}
+
 /** ストライクゾーンの中か（すこし大きめに見る） */
 export const inZone = (p: Pitch): boolean => Math.abs(p.x) <= ZONE.x + 0.04 && p.y >= ZONE.low - 0.04 && p.y <= ZONE.high + 0.04;

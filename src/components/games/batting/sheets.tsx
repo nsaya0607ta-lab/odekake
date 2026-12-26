@@ -4,7 +4,8 @@ import { useState } from "react";
 import { BATS } from "@/lib/games/batting/bats";
 import { TARGETS } from "@/lib/games/batting/config";
 import type { PitcherSave } from "@/lib/games/batting/pitching/record";
-import { hasBat, STAMPS, type SaveData } from "@/lib/games/batting/progress";
+import { FORMS, type FormId } from "@/lib/games/batting/pitching/throwing";
+import { batStamps, hasBat, stampsFor, type SaveData } from "@/lib/games/batting/progress";
 import { SWINGS } from "@/lib/games/batting/swings";
 import { formatPoints, POINTS } from "@/lib/games/batting/score";
 import type { AimMode, BatId, Hand } from "@/lib/games/batting/types";
@@ -34,7 +35,7 @@ export function BatSheet({ save, pictures, onPick, onClose }: { save: SaveData; 
   return (
     <Sheet title="バットだな" onClose={onClose} wide>
       <p className={styles.note}>
-        スタンプが集まると、バットがふえます（いま <b>{save.stamps.length}こ</b>）。
+        スタンプが集まると、バットがふえます（いま <b>{batStamps(save)}こ</b>。試合のスタンプも、数に入ります）。
       </p>
       <ul className={styles.batList}>
         {BATS.map((b) => {
@@ -83,17 +84,18 @@ const GROUPS = [
 
 export function StampSheet({ save, onClose }: { save: SaveData; onClose: () => void }) {
   const [open, setOpen] = useState<string | null>(null);
-  const picked = STAMPS.find((s) => s.id === open);
+  const all = stampsFor(save);
+  const picked = all.find((s) => s.id === open);
   return (
     <Sheet title="スタンプ帳" onClose={onClose} wide>
       <p className={styles.note}>
-        <b>{save.stamps.length}</b> / {STAMPS.length} こ。タップすると、もらいかたがわかります。
+        <b>{save.stamps.length}</b> / {all.length} こ。タップすると、もらいかたがわかります。
       </p>
       {GROUPS.map((g) => (
         <section key={g.id} className={styles.stampGroup}>
           <h3>{g.title}</h3>
           <ul>
-            {STAMPS.filter((s) => s.group === g.id).map((s) => {
+            {all.filter((s) => s.group === g.id).map((s) => {
               const on = save.stamps.includes(s.id);
               return (
                 <li key={s.id}>
@@ -161,7 +163,7 @@ export function Volumes({ onSound }: { onSound: () => void }) {
 
 function Choice<T extends string>({ label, value, options, onPick }: { label: string; value: T; options: readonly { id: T; name: string; lead: string }[]; onPick: (v: T) => void }) {
   return (
-    <fieldset className={styles.choice}>
+    <fieldset className={styles.choice} data-many={options.length > 2 || undefined}>
       <legend>{label}</legend>
       {options.map((o) => (
         <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onPick(o.id)}>
@@ -173,10 +175,12 @@ function Choice<T extends string>({ label, value, options, onPick }: { label: st
   );
 }
 
-/** ピッチャーの設定 */
-export function PitcherSettingsSheet({ save, onChange, onSound, onClose }: { save: PitcherSave; onChange: (part: Partial<Pick<PitcherSave, "hand" | "ease">>) => void; onSound: () => void; onClose: () => void }) {
+type PitcherPart = Partial<Pick<PitcherSave, "hand" | "form" | "ease">>;
+type BatterPart = Partial<Pick<SaveData, "aim" | "hand">>;
+
+function PitcherChoices({ save, onChange }: { save: PitcherSave; onChange: (part: PitcherPart) => void }) {
   return (
-    <Sheet title="投げかた・音" onClose={onClose}>
+    <>
       <Choice<"self" | "auto">
         label="リリース"
         value={save.ease ? "auto" : "self"}
@@ -186,8 +190,9 @@ export function PitcherSettingsSheet({ save, onChange, onSound, onClose }: { sav
           { id: "auto", name: "おまかせ", lead: "ねらうだけでいい。ナイスリリースは出ない" },
         ]}
       />
+      <Choice<FormId> label="投げかた" value={save.form} onPick={(form) => onChange({ form })} options={FORMS} />
       <Choice<Hand>
-        label="うで"
+        label="投げるうで"
         value={save.hand}
         onPick={(hand) => onChange({ hand })}
         options={[
@@ -195,21 +200,20 @@ export function PitcherSettingsSheet({ save, onChange, onSound, onClose }: { sav
           { id: "left", name: "左投げ", lead: "カーブは、右へ曲がる" },
         ]}
       />
-      <Volumes onSound={onSound} />
-    </Sheet>
+    </>
   );
 }
 
-export function SettingsSheet({ save, onChange, onSound, onClose }: { save: SaveData; onChange: (part: Partial<Pick<SaveData, "aim" | "hand">>) => void; onSound: () => void; onClose: () => void }) {
+function BatterChoices({ save, onChange, points }: { save: SaveData; onChange: (part: BatterPart) => void; /** 点が3分の1になる遊びか */ points: boolean }) {
   return (
-    <Sheet title="打ちかた・音" onClose={onClose}>
+    <>
       <Choice<AimMode>
         label="打ちかた"
         value={save.aim}
         onPick={(aim) => onChange({ aim })}
         options={[
           { id: "self", name: "ねらって打つ", lead: "指をすべらせてバットを合わせ、はなすと振る" },
-          { id: "auto", name: "かんたん", lead: "タップのタイミングだけ。点は3分の1" },
+          { id: "auto", name: "かんたん", lead: points ? "タップのタイミングだけ。点は3分の1" : "タップのタイミングだけで打てる" },
         ]}
       />
       <Choice<Hand>
@@ -221,6 +225,17 @@ export function SettingsSheet({ save, onChange, onSound, onClose }: { save: Save
           { id: "left", name: "左打ち", lead: "早く振ると右へ飛ぶ" },
         ]}
       />
+    </>
+  );
+}
+
+/** 設定。打つほう・投げるほう・両方（試合）のうち、いるものだけ */
+export function SettingsSheet({ save, bat, mound, onBat, onMound, onSound, onClose }: { save: SaveData; bat: boolean; mound: boolean; onBat: (part: BatterPart) => void; onMound: (part: PitcherPart) => void; onSound: () => void; onClose: () => void }) {
+  const both = bat && mound;
+  return (
+    <Sheet title={both ? "投げかた・打ちかた・音" : bat ? "打ちかた・音" : "投げかた・音"} onClose={onClose}>
+      {mound ? <PitcherChoices save={save.pitcher} onChange={onMound} /> : null}
+      {bat ? <BatterChoices save={save} onChange={onBat} points={!both} /> : null}
       <Volumes onSound={onSound} />
     </Sheet>
   );
