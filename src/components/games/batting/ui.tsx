@@ -97,8 +97,8 @@ export function MedalRow({ level, size = 20 }: { level: Medal; size?: number }) 
 }
 
 const GLYPH: Record<string, string> = {
-  "t-machine": "機", "t-taiko": "鼓", "t-bell": "鐘", "t-balloonA": "風", "t-balloonB": "船", "t-screen": "板", "t-board": "的", "t-neko": "福", "t-wheel": "輪",
-  "f-first": "初", "f-row3": "三", "f-130": "130", "f-140": "140", "f-twin": "双", "f-all": "全", "f-catch": "犬", "f-100": "百", "f-cages": "巡", "f-days3": "日",
+  "t-machine": "機", "t-taiko": "鼓", "t-bell": "鐘", "t-balloonA": "風", "t-balloonB": "船", "t-screen": "板", "t-board": "的", "t-neko": "福", "t-daruma": "起", "t-tako": "八", "t-wheel": "輪",
+  "f-first": "初", "f-row3": "三", "f-130": "130", "f-140": "140", "f-twin": "双", "f-wide": "広", "f-oppo": "流", "f-liner": "弾", "f-moon": "月", "f-all": "全", "f-catch": "犬", "f-100": "百", "f-cages": "巡", "f-days3": "日",
 };
 const LABEL: Record<string, string> = { c70: "70", c90: "90", cmix: "変化", c110: "110", c130: "130", c150: "150", derby: "祭" };
 

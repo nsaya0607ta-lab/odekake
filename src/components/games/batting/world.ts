@@ -195,6 +195,10 @@ export class World {
   private drum = new THREE.Group();
   private neko = new THREE.Group();
   private nekoArm = new THREE.Group();
+  private daruma = new THREE.Group();
+  /** 当てると入る、だるまの目 */
+  private darumaEye!: THREE.Mesh;
+  private tako = new THREE.Group();
   private wheel = new THREE.Group();
   private cabins: THREE.Group[] = [];
   private wheelLights: THREE.Points;
@@ -257,6 +261,8 @@ export class World {
     this.addTaiko();
     this.addBell();
     this.addNeko();
+    this.addDaruma();
+    this.addTako();
     this.wheelLights = this.addWheel();
     this.addBalloons();
     this.addTrain();
@@ -408,13 +414,15 @@ export class World {
     const windows = ["#ffdc8a", "#ffc766", "#ffe9b5", "#ffd27a"];
     const neko = targetOf("neko").pos;
     const wheel = targetOf("wheel").pos;
-    /** まねきねこ・観覧車・スコアボードの前は、あけておく */
+    const sides = [targetOf("daruma").pos, targetOf("tako").pos];
+    /** まねきねこ・観覧車・だるま・たこ・スコアボードの前は、あけておく */
     const blocked = (x: number, z: number) => {
       const a = Math.atan2(x, -z);
       const r = Math.hypot(x, z);
       if (Math.abs(x) < 21 && r < 140) return true;
       if (Math.hypot(x - neko.x, z - neko.z) < 16) return true;
       if (Math.hypot(x - wheel.x, z - wheel.z) < 26) return true;
+      if (sides.some((p) => Math.hypot(x - p.x, z - p.z) < 16)) return true;
       return Math.abs(a) > 1.5;
     };
     let seed = 1;
@@ -509,12 +517,13 @@ export class World {
     const spots: [number, number, number][] = [];
     const neko = targetOf("neko").pos;
     const wheel = targetOf("wheel").pos;
+    const sides = [targetOf("daruma").pos, targetOf("tako").pos];
     for (let i = 0; i < 92; i += 1) {
       const a = -1.32 + (i / 91) * 2.64 + (rand(i + 40) - 0.5) * 0.02;
       const r = fenceAt(a) + 5.5 + rand(i + 60) * 7;
       const x = Math.sin(a) * r;
       const z = -Math.cos(a) * r;
-      if (Math.abs(x) < 17 || Math.hypot(x - neko.x, z - neko.z) < 10 || Math.hypot(x - wheel.x, z - wheel.z) < 13) continue;
+      if (Math.abs(x) < 17 || Math.hypot(x - neko.x, z - neko.z) < 10 || Math.hypot(x - wheel.x, z - wheel.z) < 13 || sides.some((p) => Math.hypot(x - p.x, z - p.z) < 10.5)) continue;
       spots.push([x, z, 0.72 + rand(i + 20) * 0.55]);
     }
     this.treeMat.onBeforeCompile = (s) => {
@@ -747,6 +756,110 @@ export class World {
     this.scene.add(this.neko);
   }
 
+  /** 左はしの大だるま。右の目は、当てると入る */
+  private addDaruma(): void {
+    const t = targetOf("daruma");
+    const g = new Builder();
+    const red = "#d8392e";
+    const gold = "#f0c24a";
+    // 起き上がりこぼしのように、下を中心にゆれる（原点は、いちばん下）
+    const c = t.pos.y - 1;
+    g.ball(6.5, [ "#b92a22", red ], { y: c, sy: 1, sz: 0.94 }, 36);
+    g.ball(5, red, { y: c + 2.6, sy: 0.86, sz: 0.98 }, 30);
+    // 顔
+    g.ball(4.3, "#fff4e2", { y: c + 2, z: 2.75, sy: 0.74, sz: 0.86 }, 30);
+    for (const s of [-1, 1]) {
+      g.ball(1.25, "#ffffff", { x: s * 1.62, y: c + 2.35, z: 5.75, sz: 0.5 }, 18);
+      g.add(new THREE.TorusGeometry(1.25, 0.16, 8, 24), "#2c211f", { x: s * 1.62, y: c + 2.35, z: 5.98 });
+      // つるのまゆげと、かめのひげ
+      g.add(new THREE.TorusGeometry(1.7, 0.36, 8, 18, Math.PI * 0.8), "#2c211f", { x: s * 1.75, y: c + 3.05, z: 5.55, rx: -0.25, rz: Math.PI * 0.1 });
+      g.add(new THREE.TorusGeometry(1.15, 0.27, 8, 16, Math.PI * 0.85), "#2c211f", { x: s * 1.35, y: c + 1.05, z: 6.1, rx: 0.16, rz: Math.PI * 1.06 });
+      // からだの金のもよう
+      for (const [r, dy] of [[1.5, -1.7], [0.9, -1.7]] as const) g.add(new THREE.TorusGeometry(r, 0.14, 6, 22, Math.PI * 1.35), gold, { x: s * 3.7, y: c + dy, z: 4.95 - (1.5 - r) * -0.1, ry: s * 0.68, rz: s > 0 ? -0.5 : Math.PI * 0.8 });
+    }
+    g.ball(0.5, "#f1c9ae", { y: c + 1.75, z: 6.4, sy: 0.8 }, 12);
+    g.add(new THREE.TorusGeometry(0.62, 0.15, 6, 14, Math.PI), "#c5372c", { y: c + 0.72, z: 6.32, rz: Math.PI, rx: 0.2 });
+    g.ball(0.62, "#2c211f", { x: -1.62, y: c + 2.3, z: 6.24, sz: 0.4 }, 14);
+    this.daruma.add(new THREE.Mesh(g.build(), this.lit));
+    this.darumaEye = new THREE.Mesh(new THREE.SphereGeometry(0.62, 14, 10), new THREE.MeshLambertMaterial({ color: "#2c211f" }));
+    this.darumaEye.position.set(1.62, c + 2.3, 6.24);
+    this.darumaEye.scale.z = 0.4;
+    this.darumaEye.visible = false;
+    this.daruma.add(this.darumaEye);
+    const text = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 4.9), new THREE.MeshLambertMaterial({ transparent: true, map: canvasTexture(128, 256, (k, w, h) => {
+      k.fillStyle = "#ffdf7a";
+      k.textAlign = "center";
+      k.textBaseline = "middle";
+      k.font = `900 108px ${this.font}`;
+      k.fillText("必", w / 2, h * 0.27);
+      k.fillText("勝", w / 2, h * 0.72);
+    }) }));
+    text.position.set(0, c - 2.35, 6.02);
+    text.rotation.x = 0.4;
+    this.daruma.add(text);
+    this.daruma.position.set(t.pos.x, 1, t.pos.z);
+    this.daruma.rotation.order = "YXZ";
+    this.daruma.rotation.y = Math.atan2(-t.pos.x, -t.pos.z);
+    const base = new Builder();
+    base.at(t.pos.x, 0, t.pos.z, this.daruma.rotation.y);
+    base.cyl(4.7, 5.4, 1.2, ["#6d4a35", "#8a5f43"], { y: 0.6 }, 28);
+    base.add(new THREE.TorusGeometry(4.4, 0.75, 10, 32), "#e9c35a", { y: 1.35, rx: Math.PI / 2 });
+    this.scene.add(this.daruma, new THREE.Mesh(base.build(), this.lit));
+  }
+
+  /** 右はしの、たこ焼き屋のたこ */
+  private addTako(): void {
+    const t = targetOf("tako");
+    const face = Math.atan2(-t.pos.x, -t.pos.z);
+    const g = new Builder();
+    const skin = "#ee5a45";
+    // 原点は、的のまんなか
+    g.ball(5.3, ["#e04a38", "#f77a5e"], { y: 1.3, sy: 1.02 }, 34);
+    g.ball(4.1, skin, { y: -2.9, sy: 0.6 }, 26);
+    for (let i = 0; i < 8; i += 1) {
+      // 足：下でくるんと外へまるまる
+      const a = ((i + 0.5) / 8) * Math.PI * 2;
+      const at = (r: number, y: number): [number, number, number] => [Math.sin(a) * r, y, Math.cos(a) * r];
+      const joints = [at(2.4, -3), at(3.6, -4.2), at(4.6, -4.7), at(5.3, -4.1), at(5.1, -3.2)];
+      joints.forEach((p, k) => {
+        const r = 1.15 - k * 0.16;
+        g.ball(r, skin, { x: p[0], y: p[1], z: p[2] }, 12);
+        if (k) g.bar(joints[k - 1]!, p, r + 0.02, skin, 10);
+      });
+      for (const [r, y] of [[3.8, -3.3], [4.6, -3.75]] as const) g.ball(0.34, "#ffd3c4", { x: Math.sin(a) * r, y, z: Math.cos(a) * r }, 8);
+    }
+    for (const s of [-1, 1]) {
+      g.ball(1.35, "#ffffff", { x: s * 1.75, y: 1.9, z: 4.55, sz: 0.62 }, 20);
+      g.ball(0.66, "#2a2020", { x: s * 1.6, y: 1.85, z: 5.3, sz: 0.4 }, 14);
+      g.ball(0.22, "#ffffff", { x: s * 1.6 + 0.24, y: 2.12, z: 5.56 }, 8);
+      g.ball(0.8, "#ff9d8c", { x: s * 3.05, y: 0.35, z: 4.35, sy: 0.6, sz: 0.3 }, 12);
+    }
+    g.cyl(0.62, 0.95, 1.5, "#f98a70", { y: -0.1, z: 5.75, rx: Math.PI / 2 }, 18);
+    g.add(new THREE.TorusGeometry(0.66, 0.24, 8, 20), "#ffb09c", { y: -0.1, z: 6.5 });
+    g.cyl(0.46, 0.46, 0.1, "#8e2a22", { y: -0.1, z: 6.52, rx: Math.PI / 2 }, 16);
+    // ねじりはちまき
+    for (let i = 0; i < 30; i += 1) {
+      const a = (i / 30) * Math.PI * 2;
+      g.ball(0.6, i % 3 ? "#ffffff" : "#4a78c9", { x: Math.sin(a) * 4.52, y: 4.15 + Math.cos(a) * 0.12, z: Math.cos(a) * 4.52, sy: 0.85 }, 9);
+    }
+    for (const s of [-1, 1]) g.add(new THREE.ConeGeometry(0.62, 2.1, 10), "#ffffff", { x: 3.5 + s * 0.6, y: 4.9 + (s > 0 ? 0 : 0.55), z: 3.5, rz: s > 0 ? -1.15 : -0.35 });
+    // ようじにさした、たこ焼き
+    g.bar([5.6, -1.2, 3.8], [6.6, 4.4, 4.2], 0.11, "#e8cf9a", 6);
+    g.ball(1.5, ["#a86428", "#d99243"], { x: 6.4, y: 3.2, z: 4.1 }, 18);
+    g.ball(1.52, "#5b2d18", { x: 6.4, y: 3.42, z: 4.1, sy: 0.88 }, 18);
+    for (const [x, z] of [[-0.5, 0.7], [0.45, 0.9], [0, 1.2], [0.8, 0.2]] as const) g.ball(0.2, "#5aa04a", { x: 6.4 + x, y: 4.45 - z * 0.25, z: 4.1 + z }, 6);
+    this.tako.add(new THREE.Mesh(g.build(), this.lit));
+    this.tako.position.set(t.pos.x, t.pos.y, t.pos.z);
+    this.tako.rotation.y = face;
+    // 屋台の台
+    const base = new Builder();
+    base.at(t.pos.x, 0, t.pos.z, face);
+    base.box(13, 2, 9.5, ["#7d4b33", "#9c6244"], { y: 1 });
+    base.box(13.6, 0.5, 10.2, "#f3e3c3", { y: 2.1 });
+    for (let i = 0; i < 9; i += 1) base.box(1.42, 1.3, 0.14, i % 2 ? "#fff6e6" : "#d8392e", { x: -5.7 + i * 1.425, y: 1.2, z: 5.02 });
+    this.scene.add(this.tako, new THREE.Mesh(base.build(), this.lit));
+  }
+
   private addWheel(): THREE.Points {
     const t = targetOf("wheel");
     const face = Math.atan2(-t.pos.x, -t.pos.z);
@@ -964,12 +1077,19 @@ export class World {
     this.hits.set(id, { at: time, power });
     const balloon = this.balloons.find((b) => b.id === id);
     if (balloon) balloon.popped = time;
+    if (id === "daruma") this.darumaEye.visible = true;
     if (id === "board" || id === "screen" || id === "wheel") this.party = Math.max(this.party, time + 4);
   }
 
   /** ホームラン：看板の電球が、おどる */
   celebrate(until: number): void {
     this.party = Math.max(this.party, until);
+  }
+
+  /** ゲームのはじめに、だるまの目をもどす */
+  fresh(): void {
+    this.hits.clear();
+    this.darumaEye.visible = false;
   }
 
   /** つぎの球の前に、割れたアドバルーンをもどす */
@@ -1065,6 +1185,13 @@ export class World {
     this.bell.rotation.x = this.swing("bell", time, 3.4, 0.55) * -0.42;
     this.nekoArm.rotation.x = Math.max(0, Math.sin(time * 2.4)) * 0.62 + Math.abs(this.swing("neko", time, 9, 0.7)) * 0.7;
     this.neko.rotation.z = this.swing("neko", time, 8, 1.3) * 0.09;
+    this.daruma.rotation.z = this.swing("daruma", time, 5.2, 0.62) * 0.3;
+    this.daruma.rotation.x = -Math.abs(this.swing("daruma", time, 2.6, 0.7)) * 0.2;
+    const dizzy = this.hits.get("tako");
+    const turns = dizzy && time - dizzy.at < 5 ? (1 - Math.exp(-(time - dizzy.at) * 1.3)) * Math.PI * 6 : 0;
+    this.tako.rotation.y = Math.atan2(-this.tako.position.x, -this.tako.position.z) + turns;
+    const squash = this.swing("tako", time, 13, 1.9) * 0.16 + Math.sin(time * 1.7) * 0.012;
+    this.tako.scale.set(1 - squash * 0.5, 1 + squash, 1 - squash * 0.5);
     const spin = this.hits.get("board");
     this.homerDisc.rotation.y = spin && time - spin.at < 3 ? (1 - Math.exp(-(time - spin.at) * 1.7)) * Math.PI * 6 : 0;
     this.machine.rotation.z = this.swing("machine", time, 22, 2.4) * 0.2;

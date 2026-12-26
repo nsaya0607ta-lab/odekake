@@ -1,6 +1,7 @@
 /** バットの形と、スイングの動き。持っているのは、フレブルのなかまの前あし */
 import * as THREE from "three";
 import { BAT_TILT, BEST_DY } from "@/lib/games/batting/config";
+import type { SwingSpec } from "@/lib/games/batting/swings";
 import type { BatId, Hand } from "@/lib/games/batting/types";
 import { Builder } from "./build";
 import { sweetTexture } from "./textures";
@@ -107,6 +108,7 @@ export class BatView {
   private since = 99;
   private lead = 0.05;
   private keys: Key[] = [];
+  private thick = 1;
   private pos = v(0, 0, 0);
   private dir = v(0, 1, 0);
   private quat = new THREE.Quaternion();
@@ -154,9 +156,15 @@ export class BatView {
       this.mesh.geometry.dispose();
     }
     this.mesh = new THREE.Mesh(batGeometry(id), this.material);
-    this.mesh.scale.setScalar(SCALE);
     this.bat.add(this.mesh);
+    this.setThick(this.thick);
     (this.trail.material.uniforms.uColor!.value as THREE.Color).set(color);
+  }
+
+  /** 振りかたの太さ（ねらいの影と、同じ太さで振る） */
+  setThick(thick: number): void {
+    this.thick = thick;
+    this.mesh?.scale.set(SCALE * thick, SCALE, SCALE * thick);
   }
 
   setHand(hand: Hand): void {
@@ -298,12 +306,18 @@ export class BatGhost {
     this.root.visible = false;
   }
 
-  set(id: BatId, meet: number, hand: Hand): void {
+  set(id: BatId, hand: Hand): void {
     this.meshes[0]!.geometry.dispose();
     const g = batGeometry(id);
     for (const m of this.meshes) m.geometry = g;
-    this.sweet.scale.set(meet, meet, 1);
     this.root.scale.x = hand === "right" ? 1 : -1;
+  }
+
+  /** 振りかたで、太さ・しんの広さ・ふちの色が変わる */
+  setStyle(style: SwingSpec, meet: number): void {
+    for (const m of this.meshes) m.scale.set(SCALE * style.thick, SCALE, SCALE * style.thick);
+    this.sweet.scale.set(meet * style.meet, meet * style.meet, 1);
+    (this.rim.uniforms.uColor!.value as THREE.Color).set(style.color);
   }
 
   /** k は濃さ（0〜1） */

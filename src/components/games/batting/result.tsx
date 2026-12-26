@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { CAGES, cageOf, DERBY_MEDALS, type CageId } from "@/lib/games/batting/cages";
 import { fenceAt } from "@/lib/games/batting/config";
 import { countHomers, farthest, sumPoints, type GameMode, type Report } from "@/lib/games/batting/progress";
-import { formatPoints } from "@/lib/games/batting/score";
+import { formatPoints, waysOf } from "@/lib/games/batting/score";
 import type { AimMode, BallResult, BatId } from "@/lib/games/batting/types";
 import type { BattingAudio } from "./audio";
 import styles from "./batting.module.css";
@@ -53,6 +53,9 @@ export function adviceOf(balls: readonly BallResult[], aim: AimMode, mode: GameM
   const i = CAGES.findIndex((c) => c.id === cage);
   if (mode === "cage" && homers >= 8 && CAGES[i + 1]) return `絶好調！ つぎは「${CAGES[i + 1]!.name}」に挑戦してみよう。`;
   if (aim === "auto" && homers >= 10) return "名人の打ちっぷり！「ねらって打つ」なら、点が3倍です。";
+  const ways = waysOf(balls);
+  if (ways.length === 2 && !balls.some((b) => b.wide)) return `あと${ways.includes("left") ? (ways.includes("center") ? "右" : "まんなか") : "左"}へ1本で「広角打法」！ 内角は早めに、外角はおそめに振ると、左右へ飛びます。`;
+  if (homers >= 3 && ways.length === 1) return "ホームランの向きが、同じほうに集まっています。内角は早めに、外角はおそめに振ってみよう。";
   if (balls.every((b) => b.hits.length === 0)) return "いいタイミング！ 引っぱって太鼓、流して鐘もねらってみよう。";
   return "いいタイミングです。この調子！";
 }

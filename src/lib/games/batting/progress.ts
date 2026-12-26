@@ -9,6 +9,7 @@
 import { BATS, type BatSpec } from "./bats";
 import { CAGES, cageOf, DERBY_MEDALS, type CageId } from "./cages";
 import { TARGETS } from "./config";
+import { SWINGS, type SwingId } from "./swings";
 import type { AimMode, BallResult, BatId, Hand } from "./types";
 
 export type CageRecord = { score: number; homers: number; far: number; plays: number };
@@ -24,6 +25,8 @@ export type SaveData = {
   bat: BatId;
   hand: Hand;
   aim: AimMode;
+  /** 「ねらって打つ」の振りかた */
+  swing: SwingId;
   /** えらんでいる打席 */
   cage: CageId;
   total: { swings: number; fair: number; homers: number; catches: number; far: number };
@@ -32,13 +35,17 @@ export type SaveData = {
 };
 
 export function emptySave(): SaveData {
-  return { v: 2, cages: {}, derby: null, daily: {}, stamps: [], bat: "wood", hand: "right", aim: "self", cage: "c70", total: { swings: 0, fair: 0, homers: 0, catches: 0, far: 0 }, seen: false };
+  return { v: 2, cages: {}, derby: null, daily: {}, stamps: [], bat: "wood", hand: "right", aim: "self", swing: "normal", cage: "c70", total: { swings: 0, fair: 0, homers: 0, catches: 0, far: 0 }, seen: false };
 }
 
 export const saveKey = (userId: string): string => `odekake_batting_v2:${userId}`;
 export const oldSaveKey = (userId: string): string => `odekake_batting_v1:${userId}`;
 
 /* ---------- スタンプ ---------- */
+
+/** 弾丸ライナー・高いホームランと呼ぶ、いちばん高いところ（m） */
+export const LINER_HEIGHT = 18;
+export const MOON_HEIGHT = 38;
 
 export type Stamp = { id: string; group: "target" | "medal" | "feat"; name: string; lead: string };
 
@@ -52,6 +59,10 @@ export const STAMPS: readonly Stamp[] = [
   { id: "f-130", group: "feat", name: "130メートル", lead: "飛距離130m をこえる" },
   { id: "f-140", group: "feat", name: "140メートル", lead: "飛距離140m をこえる" },
   { id: "f-twin", group: "feat", name: "一石二鳥", lead: "1球で、的を2つ" },
+  { id: "f-wide", group: "feat", name: "広角打法", lead: "1ゲームで、左・まんなか・右へホームラン" },
+  { id: "f-oppo", group: "feat", name: "流し打ち", lead: "おそめに流して、はしのほうへホームラン" },
+  { id: "f-liner", group: "feat", name: "弾丸ライナー", lead: "高さ18mまでの、ひくいホームラン" },
+  { id: "f-moon", group: "feat", name: "お月さままで", lead: "高さ38mをこえる、高いホームラン" },
   { id: "f-all", group: "feat", name: "ぜんぶ前へ", lead: "20球ぜんぶ、フェアに打つ" },
   { id: "f-catch", group: "feat", name: "名コンビ", lead: "フレブルが合わせて10回キャッチ" },
   { id: "f-100", group: "feat", name: "100本", lead: "ホームランを合わせて100本" },
@@ -65,6 +76,12 @@ export const stampOf = (id: string): Stamp | undefined => STAMPS.find((s) => s.i
 
 export const medalOf = (id: CageId, score: number): Medal => cageOf(id).medals.filter((m) => score >= m).length as Medal;
 export const derbyMedal = (homers: number): Medal => DERBY_MEDALS.filter((m) => homers >= m).length as Medal;
+
+/** いまのベストの点のメダルと、もらったスタンプの、上のほう。点の決まりが変わっても、取ったメダルは消えない */
+export function shownMedal(save: SaveData, where: CageId | "derby"): Medal {
+  const now = where === "derby" ? derbyMedal(save.derby?.homers ?? 0) : medalOf(where, save.cages[where]?.score ?? 0);
+  return ([3, 2, 1] as const).find((m) => m === now || save.stamps.includes(`m-${where}-${m}`)) ?? 0;
+}
 
 export const hasBat = (save: SaveData, bat: BatSpec): boolean => save.stamps.length >= bat.need;
 
@@ -135,6 +152,10 @@ export function recordGame(save: SaveData, game: GameSummary): Report {
   add("f-130", far >= 130);
   add("f-140", far >= 140);
   add("f-twin", balls.some((b) => b.hits.length >= 2));
+  add("f-wide", balls.some((b) => b.wide));
+  add("f-oppo", balls.some((b) => b.kind === "homer" && b.way !== "center" && (b.err ?? 0) > 0));
+  add("f-liner", balls.some((b) => b.kind === "homer" && b.apex <= LINER_HEIGHT));
+  add("f-moon", balls.some((b) => b.kind === "homer" && b.apex >= MOON_HEIGHT));
   add("f-all", game.mode !== "derby" && balls.length >= 20 && balls.every((b) => b.land && b.kind !== "foul"));
   add("f-catch", next.total.catches >= 10);
   add("f-100", next.total.homers >= 100);
@@ -175,6 +196,7 @@ export function parseSave(text: string | null): SaveData {
   if (isObject(raw.total)) save.total = { swings: num(raw.total.swings, 1e9), fair: num(raw.total.fair, 1e9), homers: num(raw.total.homers, 1e9), catches: num(raw.total.catches, 1e9), far: num(raw.total.far, 250) };
   if (raw.hand === "left") save.hand = "left";
   if (!old && raw.aim === "auto") save.aim = "auto";
+  if (SWINGS.some((s) => s.id === raw.swing)) save.swing = raw.swing as SwingId;
   if (CAGES.some((c) => c.id === raw.cage)) save.cage = raw.cage as CageId;
   const bat = BATS.find((b) => b.id === raw.bat);
   if (bat && hasBat(save, bat)) save.bat = bat.id;
