@@ -339,7 +339,7 @@ function verify() {
 
   part("配球：同じたねなら同じ球。金のボールは決まった球に来る", () => {
     for (const cage of G.CAGES) {
-      ok(cage.medals[0] < cage.medals[1] && cage.medals[1] < cage.medals[2], `${cage.name}：メダルの順番`);
+      ok(cage.medals.length === 4 && cage.medals.every((m, i) => m > (cage.medals[i - 1] ?? 0)), `${cage.name}：メダルの順番`);
       for (let seed = 1; seed <= 60; seed += 1) {
         const a = G.cagePitches(cage, seed, C.GAME_BALLS);
         ok(JSON.stringify(a) === JSON.stringify(G.cagePitches(cage, seed, C.GAME_BALLS)), `${cage.name}：配球が毎回ちがう`);
@@ -413,9 +413,22 @@ function verify() {
     ok(R.parseSave(R.stringifySave(full)).swing === "full" && R.parseSave(R.stringifySave(full)).bat === "gold" && B.BATS.every((b) => R.hasBat(full, b)), "スタンプをぜんぶ集めても、バットがひらかない");
     // なくなった打席（さくら打席）のメダルは、持っている人だけのもの。へらさず、数にも入れる。打席の記録は、のこっていてもこわれない
     const sakura = R.parseSave('{"v":2,"cages":{"cmix":{"score":60000,"homers":9,"far":131,"plays":4},"c70":{"score":12000,"homers":2,"far":120,"plays":1}},"stamps":["m-cmix-2","f-first","m-cmix-1"],"bat":"metal","cage":"cmix"}');
-    ok(sakura.stamps.join() === "f-first,m-cmix-1,m-cmix-2" && sakura.bat === "metal" && sakura.cage === "c70" && Object.keys(sakura.cages).join() === "c70", "さくら打席の記録の、引きつぎ");
+    ok(sakura.stamps.join() === "f-first,m-c70-1,m-cmix-1,m-cmix-2" && sakura.bat === "metal" && sakura.cage === "c70" && Object.keys(sakura.cages).join() === "c70", "さくら打席の記録の、引きつぎ");
     const later = R.recordGame(sakura, { mode: "cage", cage: "c70", date: "2026-12-27", balls: [] }).save;
     ok(later.stamps.filter((id) => id.startsWith("m-cmix")).length === 2 && R.stampsFor(later).length === R.STAMPS.length + 2 && R.stampsFor(R.emptySave()).length === R.STAMPS.length, "さくら打席のメダルが、きえた");
+    // メダル（銅・銀・金・プラチナ）：とどいたところまで、ぜんぶもらえる。前のベストでとどいているぶんは、開いたときにもらえる
+    for (const c of G.CAGES) for (let m = 0; m <= 4; m += 1) {
+      const score = m ? c.medals[m - 1] : c.medals[0] - 10;
+      const p = R.parseSave(JSON.stringify({ v: 2, cages: { [c.id]: { score, homers: 1, far: 100, plays: 1 } }, stamps: [] }));
+      ok(R.medalOf(c.id, score) === m && R.shownMedal(p, c.id) === m && p.stamps.join() === [1, 2, 3, 4].slice(0, m).map((k) => `m-${c.id}-${k}`).join(), `${c.name}：メダル${m}`);
+      ok(R.recordGame(p, { mode: "cage", cage: c.id, date: "2026-12-27", balls: [] }).newStamps.length === 0, `${c.name}：もうもらったメダルが、またとどいた`);
+    }
+    const party = R.parseSave(JSON.stringify({ v: 2, derby: { homers: G.DERBY_MEDALS[3], far: 100, plays: 1 } }));
+    ok(G.DERBY_MEDALS.every((m, i) => m > (G.DERBY_MEDALS[i - 1] ?? 0) && R.derbyMedal(m) === i + 1 && R.derbyMedal(m - 1) === i) && R.shownMedal(party, "derby") === 4 && party.stamps.length === 4, "ダービーのメダル");
+    ok(R.STAMPS.filter((s) => s.group === "medal").length === (G.CAGES.length + 1) * 4 && !R.stampsFor(sakura).some((s) => s.id === "m-cmix-4"), "メダルのスタンプの数");
+    // 試合のスタンプでひらいたバットも、開きなおしたときに、もとにもどらない
+    const games = R.parseSave(JSON.stringify({ v: 2, stamps: ["f-first"], bat: "metal", game: { stamps: ["g-first", "g-come"] } }));
+    ok(games.bat === "metal", "試合のスタンプでひらいたバットが、木のバットにもどった");
     const three = { ...R.emptySave(), daily: { "2026-12-30": 1, "2026-12-31": 1, "2027-01-01": 1 } };
     ok(R.dailyStreak(three, "2027-01-01") === 3 && R.dailyStreak(three, "2027-01-02") === 3 && R.dailyStreak(three, "2027-01-03") === 0, "つづけての日数");
   });

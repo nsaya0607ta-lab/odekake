@@ -299,11 +299,13 @@ export class Effects {
     }
   }
 
-  firework(x: number, y: number, z: number, scale: number, delay = 0): void {
+  /** colors は、外と内の色（なければ、いろいろな色から） */
+  firework(x: number, y: number, z: number, scale: number, delay = 0, colors?: readonly (readonly [string, string])[]): void {
     this.later.push({
       at: this.time + delay,
       go: () => {
-        const [a, b] = FIREWORK[Math.floor(Math.random() * FIREWORK.length)]!;
+        const list = colors ?? FIREWORK;
+        const [a, b] = list[Math.floor(Math.random() * list.length)]!;
         const n = 120;
         for (let i = 0; i < n; i += 1) {
           const u = 1 - ((i + 0.5) / n) * 2;

@@ -55,8 +55,8 @@ export const MOON_HEIGHT = 38;
 
 export type Stamp = { id: string; group: "target" | "medal" | "feat"; name: string; lead: string };
 
-const MEDAL_NAMES = ["銅", "銀", "金"] as const;
-export type Medal = 0 | 1 | 2 | 3;
+const MEDAL_NAMES = ["銅", "銀", "金", "プラチナ"] as const;
+export type Medal = 0 | 1 | 2 | 3 | 4;
 
 export const STAMPS: readonly Stamp[] = [
   ...TARGETS.map((t) => ({ id: `t-${t.id}`, group: "target" as const, name: t.name, lead: t.lead })),
@@ -77,8 +77,8 @@ export const STAMPS: readonly Stamp[] = [
   ...CAGES.flatMap((c) => MEDAL_NAMES.map((m, i) => ({ id: `m-${c.id}-${i + 1}`, group: "medal" as const, name: `${c.name} ${m}`, lead: `1ゲーム ${c.medals[i]!.toLocaleString("ja-JP")}点` }))),
   ...MEDAL_NAMES.map((m, i) => ({ id: `m-derby-${i + 1}`, group: "medal" as const, name: `ダービー ${m}`, lead: `ホームラン ${DERBY_MEDALS[i]}本` })),
 ];
-/** いまはない打席（変化球だけの「さくら打席」）のメダル。もう取れないが、取った人のぶんは消さず、スタンプの数にも入れる */
-const RETIRED: readonly Stamp[] = MEDAL_NAMES.map((m, i) => ({ id: `m-cmix-${i + 1}`, group: "medal" as const, name: `さくら打席 ${m}`, lead: "むかしあった、変化球の打席のメダル" }));
+/** いまはない打席（変化球だけの「さくら打席」）のメダル。もう取れないが、取った人のぶんは消さず、スタンプの数にも入れる。プラチナができるまえになくなったので、金まで */
+const RETIRED: readonly Stamp[] = MEDAL_NAMES.slice(0, 3).map((m, i) => ({ id: `m-cmix-${i + 1}`, group: "medal" as const, name: `さくら打席 ${m}`, lead: "むかしあった、変化球の打席のメダル" }));
 const KNOWN = [...STAMPS, ...RETIRED];
 /** この人のスタンプ帳にならべるもの */
 export const stampsFor = (save: SaveData): readonly Stamp[] => KNOWN.filter((s) => STAMPS.includes(s) || save.stamps.includes(s.id));
@@ -91,7 +91,7 @@ export const derbyMedal = (homers: number): Medal => DERBY_MEDALS.filter((m) => 
 /** いまのベストの点のメダルと、もらったスタンプの、上のほう。点の決まりが変わっても、取ったメダルは消えない */
 export function shownMedal(save: SaveData, where: CageId | "derby"): Medal {
   const now = where === "derby" ? derbyMedal(save.derby?.homers ?? 0) : medalOf(where, save.cages[where]?.score ?? 0);
-  return ([3, 2, 1] as const).find((m) => m === now || save.stamps.includes(`m-${where}-${m}`)) ?? 0;
+  return ([4, 3, 2, 1] as const).find((m) => m === now || save.stamps.includes(`m-${where}-${m}`)) ?? 0;
 }
 
 /** バットがひらくスタンプの数。試合のスタンプも、数に入る */
@@ -211,12 +211,18 @@ export function parseSave(text: string | null): SaveData {
   if (!old && raw.aim === "auto") save.aim = "auto";
   if (SWINGS.some((s) => s.id === raw.swing)) save.swing = raw.swing as SwingId;
   if (CAGES.some((c) => c.id === raw.cage)) save.cage = raw.cage as CageId;
-  const bat = BATS.find((b) => b.id === raw.bat);
-  if (bat && hasBat(save, bat)) save.bat = bat.id;
   // 打ちかたが変わったので、v1 で遊んだ人にも、はじめの案内をもう一度出す
   save.seen = !old && raw.seen === true;
   save.pitcher = parsePitcher(raw.pitcher);
   save.game = parseGames(raw.game);
+  // メダルの点が変わったり、新しいメダルができたりしたら、いまのベストで届いているぶんを、すぐにわたす
+  const got = new Set(save.stamps);
+  for (const c of CAGES) for (let i = medalOf(c.id, save.cages[c.id]?.score ?? 0); i > 0; i -= 1) got.add(`m-${c.id}-${i}`);
+  for (let i = derbyMedal(save.derby?.homers ?? 0); i > 0; i -= 1) got.add(`m-derby-${i}`);
+  save.stamps = tidy(got);
+  // バットは、試合のスタンプも数えるので、さいごに見る
+  const bat = BATS.find((b) => b.id === raw.bat);
+  if (bat && hasBat(save, bat)) save.bat = bat.id;
   return save;
 }
 

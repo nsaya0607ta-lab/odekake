@@ -79,7 +79,7 @@ export class BattingAudio {
   private tunes = new Map<Tune, AudioBuffer>();
   private loading = false;
   /** いま鳴っているお祝いの曲 */
-  private playing: { gain: GainNode; node: AudioBufferSourceNode; until: number } | null = null;
+  private playing: { name: Tune; gain: GainNode; node: AudioBufferSourceNode; until: number } | null = null;
   private sparkled = -9;
   private homerTurn = Math.floor(Math.random() * HOMER_TUNES.length);
   private onSettings = () => this.applyVolume();
@@ -231,7 +231,7 @@ export class BattingAudio {
     node.start(at);
     node.onended = () => gain.disconnect();
     if (!over) {
-      this.playing = { gain, node, until: at + buffer.duration };
+      this.playing = { name, gain, node, until: at + buffer.duration };
       const g = rig.under.gain;
       g.cancelScheduledValues(rig.ac.currentTime);
       g.setTargetAtTime(0, at, 0.07);
@@ -284,6 +284,12 @@ export class BattingAudio {
   /** メダルの点にとどいた。level は 0〜2 */
   medal(level: number): void {
     this.accent("medal", 0.2, level);
+  }
+
+  /** プラチナメダルにとどいた。いちばん大きい曲で（特大ホームランで、もう鳴っていたら、きらきらをかさねる） */
+  platinum(): void {
+    if (this.playing?.name === "big" && this.tuneLeft(1.5)) this.accent("medal", 0.2, 2);
+    else if (!this.play("big", 0.15)) this.chime(2, 0.15);
   }
 
   /** 結果のカード。proud は、メダルかベストのとき（曲の山が、メダルの出る 1.35 秒にくる） */

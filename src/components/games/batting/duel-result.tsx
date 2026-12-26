@@ -143,7 +143,7 @@ export function MoundResult({ f, ...rest }: Props & { f: MoundFinished }) {
         {report.best && report.before ? " 自己ベスト！" : report.before && !report.best ? ` ベスト ${report.before.runs}失点・三振${report.before.ks}` : ""}
       </p>
       <p className={styles.resultNext}>
-        <MedalRow level={report.medal} />
+        <MedalRow level={report.medal} of={3} />
         {next === null ? "金メダルの投球！" : `つぎのメダルは、${next ? `${next}失点まで` : "0点におさえる"}`}
       </p>
 
