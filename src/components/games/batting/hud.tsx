@@ -7,7 +7,7 @@ import { PITCH_KINDS } from "@/lib/games/batting/pitch";
 import { LINER_HEIGHT, MOON_HEIGHT, type Medal } from "@/lib/games/batting/progress";
 import { derbyOuts, formatPoints, POINTS, waysOf } from "@/lib/games/batting/score";
 import { SWINGS, type SwingId } from "@/lib/games/batting/swings";
-import type { AimMode, BallResult, Pitch, Way } from "@/lib/games/batting/types";
+import type { AimMode, BallResult, Hand, Pitch, Way } from "@/lib/games/batting/types";
 import styles from "./batting.module.css";
 import type { ReplayInfo, Slip } from "./engine";
 import { Icon, MEDAL_NAME, MedalMark, Tenth } from "./ui";
@@ -18,6 +18,7 @@ export type HudState = {
   count: number | null;
   outs: number;
   aim: AimMode;
+  hand: Hand;
   swing: SwingId;
   index: number;
   pitch: Pitch | null;
@@ -30,8 +31,10 @@ export type HudState = {
   shout: { id: number; text: string } | null;
   slip: { id: number; slip: Slip } | null;
   flying: boolean;
-  /** ストライクゾーンに指をおいている（はじめての人の案内だけに使う） */
+  /** 指をおいている（バットの形が出ている） */
   holding: boolean;
+  /** この球を、もう振った */
+  swung: boolean;
   windText: string;
   /** メダルの点（銅・銀・金）。日替わりにはない */
   goals: readonly number[] | null;
@@ -166,13 +169,21 @@ function Goal({ goals, value }: { goals: readonly number[]; value: number }) {
   );
 }
 
-/** 振りかたの切りかえ。もう片方の指でさわっても、振らない */
-function Swings({ value, onPick }: { value: SwingId; onPick: (id: SwingId) => void }) {
+/** 振りかたの切りかえ。指をおくところをあけるために、バッターのいないほうのはしに、たてにならべる。もう片方の指でさわっても、振らない */
+function Swings({ value, quiet, onPick }: { value: SwingId; quiet: boolean; onPick: (id: SwingId) => void }) {
   return (
-    <div className={styles.swings} role="group" aria-label="振りかた" onMouseDown={(e) => e.preventDefault()}>
+    <div className={styles.swings} data-quiet={quiet || undefined} role="group" aria-label="振りかた" onMouseDown={(e) => e.preventDefault()}>
       {SWINGS.map((w) => (
         <button key={w.id} type="button" data-swing={w.id} aria-pressed={value === w.id} aria-label={`${w.name}。${w.lead}`} onPointerDown={() => onPick(w.id)} onClick={() => onPick(w.id)}>
-          {w.name}
+          {w.id === "full" ? (
+            <>
+              フル
+              <br />
+              スイング
+            </>
+          ) : (
+            w.name
+          )}
         </button>
       ))}
     </div>
@@ -189,9 +200,9 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
   const good = !!last && last.points > 0;
   const tip = last && last.kind !== "homer" && (!last.just || s.call!.slip.why === "level") ? slipText(s.call!.slip, last.kind === "miss") : "";
   const waiting = !s.flying && !s.call && !!s.pitch;
-  const guide = newcomer && s.index < 4 && !s.flying && !s.call;
+  const guide = newcomer && s.index < 4 && !s.flying && !s.call && !s.swung;
   return (
-    <div className={styles.hud}>
+    <div className={styles.hud} data-hand={s.hand}>
       <header className={styles.hudTop}>
         <button type="button" className={styles.roundButton} onClick={onPause} aria-label="ひとやすみ">
           <Icon name="pause" />
@@ -242,12 +253,15 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
       )}
       <div className={styles.hudRow}>
         <Ways s={s} />
-        {s.windText ? (
-          <p className={styles.windChip}>
-            <Icon name="wind" />
-            {s.windText}
-          </p>
-        ) : null}
+        <div>
+          {lastRate > 1 && s.mode !== "derby" && !s.call ? <p className={styles.streak}>れんぞく ×<Tenth value={lastRate} /></p> : null}
+          {s.windText ? (
+            <p className={styles.windChip}>
+              <Icon name="wind" />
+              {s.windText}
+            </p>
+          ) : null}
+        </div>
       </div>
 
       {s.word ? (
@@ -294,15 +308,21 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
         </div>
       ) : null}
 
-      {guide && s.aim === "self" && !s.holding ? <span className={styles.touchHere} aria-hidden="true" /> : null}
+      {guide ? <p className={styles.tapHint}>{s.aim === "auto" ? "球がホームベースに来る瞬間に、タップ！" : s.holding ? "球のしるしに合わせてすべらせて、来たらはなす！" : "わくの中に、指をおいてね"}</p> : null}
+      {s.aim === "self" && waiting ? (
+        <>
+          <div className={styles.pad} data-off={s.holding || s.swung || undefined} data-new={guide || undefined} aria-hidden="true">
+            <svg viewBox="0 0 96 60">
+              <circle cx="48" cy="30" r="17" />
+              <path d="M20 22 12 30l8 8M76 22l8 8-8 8M42 6l6-5 6 5M42 54l6 5 6-5" />
+            </svg>
+            {s.index < 5 ? <small>指をおいて、すべらせる</small> : null}
+          </div>
+          <Swings value={s.swing} quiet={s.released && (s.holding || s.swung)} onPick={onSwing} />
+        </>
+      ) : null}
 
       <footer className={styles.hudBottom}>
-        {guide ? (
-          <p className={styles.tapHint}>{s.aim === "auto" ? "球がホームベースに来る瞬間に、タップ！" : s.holding ? "しるしに合わせてすべらせて、球が来たらはなす！" : "ストライクゾーンに、指をおいてね"}</p>
-        ) : lastRate > 1 && !s.call && !s.flying && s.mode !== "derby" ? (
-          <p className={styles.streak}>れんぞく ×<Tenth value={lastRate} /></p>
-        ) : null}
-        {s.aim === "self" && waiting ? <Swings value={s.swing} onPick={onSwing} /> : null}
         <Timing slip={s.slip} />
       </footer>
       <p className="sr-only" aria-live="polite">
