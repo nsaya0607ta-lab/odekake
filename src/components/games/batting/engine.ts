@@ -9,10 +9,11 @@ import * as THREE from "three";
 import type { BatSpec } from "@/lib/games/batting/bats";
 import type { ThemeId } from "@/lib/games/batting/cages";
 import { DOG_HOME, DOG_REACT, DOG_SPEED, SWING_LEAD, targetOf, TOUCH_RATIO, ZONE } from "@/lib/games/batting/config";
-import { fairWindow, gapOf, meet, reachY } from "@/lib/games/batting/contact";
+import { bestTiming, fairWindow, gapOf, meet, reachY } from "@/lib/games/batting/contact";
 import { fly, flightAt } from "@/lib/games/batting/flight";
 import { PITCH_KINDS, pitchAt, pitchTime } from "@/lib/games/batting/pitch";
-import { scoreHit, scoreMiss } from "@/lib/games/batting/score";
+import { derbyOuts, NEW_RUN, scoreHit, scoreMiss, type Run } from "@/lib/games/batting/score";
+import { SWINGS, swingOf, type SwingId } from "@/lib/games/batting/swings";
 import type { AimMode, BallResult, Contact, Flight, Hand, Pitch, TargetId } from "@/lib/games/batting/types";
 import type { BattingAudio } from "./audio";
 import { Ball } from "./ball";
@@ -38,12 +39,14 @@ export type Plan = {
   aim: AimMode;
   hand: Hand;
   bat: BatSpec;
+  /** はじめの振りかた（「ねらって打つ」では、打席で切りかえられる） */
+  swing: SwingId;
   /** タイミングの輪を出すか（「かんたん」のときだけ） */
   ring: boolean;
 };
 
-/** ずれの説明（ひとこと用）。under・over は、バットが球の下・上を通った。tip・grip は、先っぽ・根もと */
-export type Slip = { n: number; why: "early" | "late" | "under" | "over" | "tip" | "grip" | null };
+/** ずれの説明（ひとこと用）。n はタイミングのずれ、best はこのコースでいちばん飛ぶタイミング（どちらもファウルまでの何倍か）。under・over は、バットが球の下・上を通った。tip・grip は、先っぽ・根もと */
+export type Slip = { n: number; best: number; why: "early" | "late" | "under" | "over" | "tip" | "grip" | null };
 
 export type EngineEvents = {
   onIntro: () => void;
@@ -52,6 +55,8 @@ export type EngineEvents = {
   onSwing: () => void;
   /** バットの形が出た・消えた（指をおいた・はなした） */
   onHold: (on: boolean) => void;
+  /** キーで振りかたを変えた */
+  onStyle: (id: SwingId) => void;
   onHit: (contact: Contact, slip: Slip) => void;
   onDistance: (m: number) => void;
   onOver: () => void;
@@ -132,7 +137,10 @@ export class BattingEngine {
   private index = 0;
   private homers = 0;
   private outs = 0;
-  private streak = 0;
+  private run: Run = NEW_RUN;
+  private style = swingOf("normal");
+  /** つぎにふれるときからの振りかた（振ったあとに変えたら、つぎの球から） */
+  private nextStyle = this.style;
   private results: BallResult[] = [];
   private pitch: Pitch | null = null;
   /** はなれてからの秒（まえはマイナス） */
@@ -140,10 +148,10 @@ export class BattingEngine {
   private swung = false;
   private contactAt = 0;
   private err: number | null = null;
-  private slip: Slip = { n: 0, why: null };
+  private slip: Slip = { n: 0, best: 0, why: null };
   private contact: Contact | null = null;
   private flight: Flight | null = null;
-  private pending: { result: BallResult; streak: number } | null = null;
+  private pending: { result: BallResult; run: Run } | null = null;
   private ft = 0;
   private eventAt = 0;
   private freeze = 0;
@@ -190,7 +198,7 @@ export class BattingEngine {
 
   async load(theme: ThemeId): Promise<void> {
     const { font, dogs } = this.opts;
-    const words = "ホームラン福祭大当たり速球変化夏まつり0123456789kmhスコア残飛距離打席";
+    const words = "ホームラン福祭大当たり必勝焼き広角打法速球変化夏まつり0123456789kmhスコア残飛距離打席";
     await Promise.all([
       Promise.race([document.fonts.load(`700 40px ${font}`, words).catch(() => []), new Promise((ok) => window.setTimeout(ok, 2500))]),
       ...DOG_POSES.map(async (pose) => {
@@ -310,7 +318,7 @@ export class BattingEngine {
     this.index = 0;
     this.homers = 0;
     this.outs = 0;
-    this.streak = 0;
+    this.run = NEW_RUN;
     this.results = [];
     this.pitch = null;
     this.flight = null;
@@ -321,15 +329,31 @@ export class BattingEngine {
     this.bat.setBat(plan.bat.id, plan.bat.trail[0]);
     this.bat.setHand(plan.hand);
     this.bat.reset();
-    this.ghost.set(plan.bat.id, plan.bat.meet, plan.hand);
+    this.ghost.set(plan.bat.id, plan.hand);
+    this.nextStyle = swingOf(plan.aim === "self" ? plan.swing : "normal");
+    this.wearStyle();
     this.ghostK = 0;
     this.world.setPlate(plan.plate);
+    this.world.fresh();
     this.world.refill(this.now);
     this.world.arm.rotation.x = ARM_REST;
     this.placeDog(DOG_HOME.x, DOG_HOME.z);
     this.go("intro");
     this.opts.events.onIntro();
     this.drawBoard("プレイボール！");
+  }
+
+  /** 振りかたを変える。球が来ているとちゅうでも、振るまえなら変えられる */
+  setStyle(id: SwingId): void {
+    if (this.plan?.aim !== "self") return;
+    this.nextStyle = swingOf(id);
+    if (!this.swung) this.wearStyle();
+  }
+
+  private wearStyle(): void {
+    this.style = this.nextStyle;
+    this.ghost.setStyle(this.style, this.plan!.bat.meet);
+    this.bat.setThick(this.style.thick);
   }
 
   setPaused(paused: boolean): void {
@@ -456,6 +480,14 @@ export class BattingEngine {
       } else if (!down) this.keys.delete(code);
       return true;
     }
+    const pick = SWINGS[["Digit1", "Digit2", "Digit3"].indexOf(code)];
+    if (pick && this.plan.aim === "self") {
+      if (down) {
+        this.setStyle(pick.id);
+        this.opts.events.onStyle(pick.id);
+      }
+      return true;
+    }
     if (!code.startsWith("Arrow")) return false;
     if (down) {
       this.keys.add(code);
@@ -488,9 +520,10 @@ export class BattingEngine {
     const err = this.contactAt - pitchTime(pitch);
     this.err = err;
     const window = plan.windowOf(this.homers);
-    const contact = meet({ pitch, err, mode: plan.aim, aim: this.aim, hand: plan.hand, bat: plan.bat, window });
-    const n = err / fairWindow(window, plan.bat);
-    this.slip = { n, why: this.whyOf(n, contact) };
+    const contact = meet({ pitch, err, mode: plan.aim, aim: this.aim, hand: plan.hand, bat: plan.bat, swing: this.style, window });
+    const n = err / fairWindow(window, plan.bat, this.style);
+    const best = bestTiming(pitch, plan.hand);
+    this.slip = { n, best, why: this.whyOf(n, best, contact) };
     const at = pitchAt(pitch, this.contactAt, { x: 0, y: 0, z: 0 });
     at.z = clamp(at.z, -0.75, 0.45);
     const lead = Math.max(0.018, this.contactAt - this.pt);
@@ -498,12 +531,12 @@ export class BattingEngine {
     if (contact) {
       this.contact = contact;
       this.flight = fly(contact.launch, at, { wind: plan.wind, clock: this.now + lead });
-      this.pending = scoreHit(pitch, contact, this.flight, err, this.streak, plan.aim);
+      this.pending = scoreHit(pitch, contact, this.flight, err, this.run, plan.aim);
       this.bat.swing(self ? this.aim.x : at.x, self ? this.aim.y : at.y - contact.dy, at.z, lead, err);
     } else {
       this.contact = null;
       this.flight = null;
-      this.pending = scoreMiss(pitch, err);
+      this.pending = scoreMiss(pitch, err, this.run);
       this.bat.swing(self ? this.aim.x : at.x, self ? this.aim.y : at.y - 0.03, clamp(at.z, -0.5, 0.35), lead, err);
       this.opts.audio.whiff();
     }
@@ -511,19 +544,22 @@ export class BattingEngine {
   }
 
   /** いちばん大きな理由を1つだけ */
-  private whyOf(n: number, c: Contact | null): Slip["why"] {
+  private whyOf(n: number, best: number, c: Contact | null): Slip["why"] {
     const plan = this.plan!;
-    const time = n < 0 ? "early" : "late";
-    if (Math.abs(n) > (c ? 0.75 : TOUCH_RATIO)) return time;
+    if (Math.abs(n) > TOUCH_RATIO) return n < 0 ? "early" : "late";
+    // 当たったときは、このコースでいちばん飛ぶタイミングから、どれだけずれたかで言う
+    const off = n - best;
+    const time = off < 0 ? "early" : "late";
+    if (c && Math.abs(off) > 0.75) return time;
     if (plan.aim === "self") {
       const { dx, dy } = gapOf(this.pitch!, this.aim, plan.hand);
-      if (!c) return Math.abs(dy) > reachY(plan.bat) ? (dy > 0 ? "under" : "over") : dx > 0 ? "tip" : "grip";
+      if (!c) return Math.abs(dy) > reachY(plan.bat, this.style) ? (dy > 0 ? "under" : "over") : dx > 0 ? "tip" : "grip";
       if (dy > 0.066) return "under";
       if (dy < 0) return "over";
       if (dx > 0.17) return "tip";
       if (dx < -0.22) return "grip";
     }
-    return Math.abs(n) > 0.3 ? time : null;
+    return Math.abs(off) > 0.3 ? time : null;
   }
 
   /* ---------- 進行 ---------- */
@@ -568,8 +604,9 @@ export class BattingEngine {
 
   private beginBall(): void {
     this.seeThrough(false);
-    this.slip = { n: 0, why: null };
+    this.slip = { n: 0, best: 0, why: null };
     this.swung = false;
+    this.wearStyle();
     this.err = null;
     this.contact = null;
     this.flight = null;
@@ -632,7 +669,7 @@ export class BattingEngine {
         this.thudded = true;
         this.ball.mesh.visible = this.shadow.visible = false;
         audio.thud(this.pitch!.speed);
-        this.pending ??= scoreMiss(this.pitch!, null);
+        this.pending ??= scoreMiss(this.pitch!, null, this.run);
         this.setPose("wonder");
         this.tell();
         this.go("after");
@@ -772,13 +809,13 @@ export class BattingEngine {
   /** 点を決めて、画面に知らせる */
   private tell(): void {
     this.told = true;
-    const { result, streak } = this.pending!;
-    this.streak = streak;
+    const { result, run } = this.pending!;
+    this.run = run;
     this.results.push(result);
     this.index += 1;
     if (result.kind === "homer") this.homers += 1;
-    else if (this.plan!.count === null) this.outs += 1;
-    const say = result.kind === "homer" ? "ホームラン！" : result.caught ? "ナイスキャッチ" : result.hits.length ? "大当たり！" : "";
+    this.outs = derbyOuts(this.results);
+    const say = result.wide ? "広角打法！" : result.kind === "homer" ? "ホームラン！" : result.caught ? "ナイスキャッチ" : result.hits.length ? "大当たり！" : "";
     this.drawBoard(say);
     if (result.kind === "miss" || result.kind === "foul") this.setPose("wonder");
     this.opts.events.onResult(result, this.slip, this.results);
@@ -1063,13 +1100,16 @@ export class BattingEngine {
     this.ghostK += (goal - this.ghostK) * (1 - Math.exp(-dt * (goal > this.ghostK ? 30 : 20)));
     const at = this.swung ? this.swungAim : this.aim;
     this.ghost.show(at.x, at.y, this.ghostK);
-    this.spot.visible = review;
+    // 「ねらって打つ」では、球がはなれたときから、来る場所にしるしを出す（曲がる球も、ほんとうに来るところ）
+    const coming = self && this.phase === "pitch" && this.pt > 0 && !!this.pitch;
+    this.spot.visible = review || coming;
+    this.spot.material.opacity = review ? 1 : clamp(this.pt * 9, 0, 0.88);
     // ふれていないときは、「ここにふれる」と、ゆっくり光らせる
     const call = self && !holding && !review && !this.swung && !this.opts.calm ? 0.5 + 0.5 * Math.sin(this.fxNow * 5.2) : 0;
     this.zoneMat.opacity = self ? 0.7 + call * 0.3 : 0.34;
     this.edgeMat.opacity = self ? 0.38 + call * 0.25 : 0.12;
     const p = this.pitch;
-    if (review) this.spot.position.set(p!.x, p!.y, 0);
+    if (this.spot.visible) this.spot.position.set(p!.x, p!.y, 0);
     const show = plan.ring && !self && this.phase === "pitch" && !this.swung && this.pt > 0 && !!p;
     this.ring.visible = show;
     this.ringGoal.visible = show;

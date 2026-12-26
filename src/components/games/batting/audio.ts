@@ -373,6 +373,18 @@ export class BattingAudio {
     } else if (id === "board") {
       this.ring([[660, 1, 0.8], [990, 0.8, 0.7], [1480, 0.5, 0.5]], 0.28, 0.5);
       this.chime(2, 0.12);
+    } else if (id === "daruma") {
+      // ぼよん、ぼよん、とゆれて、目が入る
+      for (let i = 0; i < 5; i += 1) this.tone(150 + i * 14, 62 + i * 6, 0.42, 0.62 * 0.72 ** i, { delay: i * 0.3, echo: 0.3 });
+      this.puff(620, 180, 0.12, 0.4, { q: 0.6 });
+      this.ring([[1180, 1, 0.9], [1770, 0.6, 0.7]], 0.2, 0.5, 0.42);
+      this.chime(1, 0.5);
+    } else if (id === "tako") {
+      // ぷにっ、と当たって、くるくる
+      this.tone(210, 520, 0.16, 0.42, { type: "triangle" });
+      this.puff(900, 240, 0.16, 0.42, { q: 0.8, echo: 0.3 });
+      for (let i = 0; i < 9; i += 1) this.tone(380 + (i % 3) * 120, 620 + (i % 3) * 120, 0.1, 0.17 * (1 - i / 11), { delay: 0.2 + i * 0.1, type: "triangle", echo: 0.3 });
+      this.chime(1, 0.4);
     } else if (id === "neko") {
       this.meow();
       for (let i = 0; i < 9; i += 1) this.ring([[2300 + (i % 3) * 260, 1, 0.22], [3900 + (i % 3) * 300, 0.5, 0.14]], 0.1, 0.35, 0.3 + i * 0.07);

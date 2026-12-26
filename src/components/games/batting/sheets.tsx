@@ -4,6 +4,7 @@ import { useState } from "react";
 import { BATS } from "@/lib/games/batting/bats";
 import { TARGETS } from "@/lib/games/batting/config";
 import { hasBat, STAMPS, type SaveData } from "@/lib/games/batting/progress";
+import { SWINGS } from "@/lib/games/batting/swings";
 import { formatPoints, POINTS } from "@/lib/games/batting/score";
 import type { AimMode, BatId, Hand } from "@/lib/games/batting/types";
 import { getBgmVolume, getTapVolume, setBgmVolume, setTapVolume } from "@/lib/sound-settings";
@@ -199,16 +200,16 @@ export function SettingsSheet({ save, onChange, onSound, onClose }: { save: Save
 
 /* ---------- あそびかた ---------- */
 
-/** タイミングの絵：早い・ジャスト・おそい と、飛ぶ向き */
+/** タイミングの絵：コースに合ったタイミングと、飛ぶ向き */
 function TimingPicture({ hand }: { hand: Hand }) {
   const k = hand === "right" ? 1 : -1;
   return (
-    <svg viewBox="0 0 300 150" className={styles.howPicture} role="img" aria-label={hand === "right" ? "早く振ると左へ、おそいと右へ飛ぶ" : "早く振ると右へ、おそいと左へ飛ぶ"}>
+    <svg viewBox="0 0 300 150" className={styles.howPicture} role="img" aria-label={hand === "right" ? "早く振ると左へ、おそいと右へ飛ぶ。内角は早め、外角はおそめがよく飛ぶ" : "早く振ると右へ、おそいと左へ飛ぶ。内角は早め、外角はおそめがよく飛ぶ"}>
       <path d="M150 140 20 38Q150-26 280 38Z" fill="#8fce63" />
       <path d="M150 140 88 91a80 80 0 0 1 124 0Z" fill="#d6a46c" />
       <path d="M150 140 20 38M150 140 280 38" stroke="#fff" strokeWidth="3" />
       <path d="M20 38Q150-26 280 38" fill="none" stroke="#1f5c49" strokeWidth="7" />
-      {([[-62 * k, 52, "はやい", "#ff9a4a"], [0, 26, "ジャスト！", "#e0402f"], [62 * k, 52, "おそい", "#4f8fe0"]] as const).map(([x, y, text, color]) => (
+      {([[-78 * k, 58, "内角を早めに", "#ff9a4a"], [0, 26, "まんなか", "#e0402f"], [78 * k, 58, "外角をおそめに", "#4f8fe0"]] as const).map(([x, y, text, color]) => (
         <g key={text}>
           <path d={`M150 134Q${150 + x * 0.42} ${y + 40} ${150 + x} ${y + 12}`} fill="none" stroke={color} strokeWidth="4" strokeDasharray="1 8" strokeLinecap="round" />
           <circle cx={150 + x} cy={y + 10} r="6" fill="#fff" stroke={color} strokeWidth="2.500" />
@@ -251,7 +252,7 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
         <li>
           <b>指でバットを合わせて、はなすと振る</b>
           <AimPicture hand={save.hand} />
-          <p>ストライクゾーンに指をおくと、バットが横切る形が出ます。球を見ながら指をすべらせて、来た瞬間にはなします。</p>
+          <p>ストライクゾーンに指をおくと、バットが横切る形が出ます。球がマシンをはなれると、来る場所に白い球のしるしが出るので、指をすべらせて合わせ、来た瞬間にはなします。</p>
           <p>
             見えている形に球が重なれば当たり。<b>黄色い輪のまんなか</b>で打つと、いちばん飛びます。球の上をたたくとゴロ、下をたたきすぎると高いフライです。
           </p>
@@ -259,7 +260,26 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
         <li>
           <b>タイミングで、飛ぶ向きが変わる</b>
           <TimingPicture hand={save.hand} />
-          <p>ちょうどまんなかで振ると「ジャスト！」。ぐんと伸びます。ずれすぎると、ファウルや空振りです。</p>
+          <p>
+            早く振ると「引っぱり」、おそいと「流し打ち」。<b>自分に近い球（内角）は早めに、遠い球（外角）はおそめに</b>振ると、はしのほうへもホームランが飛びます。
+          </p>
+          <p>コースにぴったりなら「ジャスト！」。ずれすぎると、ファウルや空振りです。</p>
+        </li>
+        <li>
+          <b>振りかたは、いつでも変えられる</b>
+          <dl className={styles.swingList}>
+            {SWINGS.map((w) => (
+              <div key={w.id} data-swing={w.id}>
+                <dt>{w.name}</dt>
+                <dd>{w.lead}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>画面の下のボタンで切りかえます。速い球はミートで合わせて、金のボールはフルスイング、のように使い分けよう。</p>
+        </li>
+        <li>
+          <b>左・まんなか・右へ、打ち分ける</b>
+          <p>ホームランを打った向きに、しるしがつきます。3つそろうと「広角打法」で、＋{formatPoints(POINTS.wide)}点。ダービーでは、はずれが1つもどります。</p>
         </li>
         <li>
           <b>飛んだ距離が、点になる</b>
@@ -267,6 +287,7 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
             <div><dt>飛距離 1m</dt><dd>{POINTS.meter}点</dd></div>
             <div><dt>ホームラン</dt><dd>＋{formatPoints(POINTS.homer)}点</dd></div>
             <div><dt>ジャスト！</dt><dd>＋{POINTS.just}点</dd></div>
+            <div><dt>広角打法（3つの向きへホームラン）</dt><dd>＋{formatPoints(POINTS.wide)}点</dd></div>
             <div><dt>フレブルがキャッチ</dt><dd>＋{POINTS.catch}点</dd></div>
             <div><dt>つづけて前に打つ<small>空振りとファウルで、もとにもどる</small></dt><dd>だんだん2倍まで</dd></div>
             <div><dt>金のボール（10球め・20球め）</dt><dd>2倍</dd></div>
@@ -291,7 +312,7 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
           <p>右上の設定から切りかえられます。バットの場所はおまかせで、球が来たらタップするだけ。点は3分の1になります。</p>
         </li>
       </ol>
-      <p className={styles.note}>パソコンでは、マウスでねらって、ボタンをはなすと振ります。矢印キーとスペースキーでも打てます。</p>
+      <p className={styles.note}>パソコンでは、マウスでねらって、ボタンをはなすと振ります。矢印キーとスペースキーでも打てます。振りかたは、1・2・3のキーです。</p>
     </Sheet>
   );
 }

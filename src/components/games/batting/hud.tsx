@@ -4,8 +4,10 @@ import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 
 import type { BatSpec } from "@/lib/games/batting/bats";
 import { targetOf, TOUCH_RATIO, JUST_RATIO } from "@/lib/games/batting/config";
 import { PITCH_KINDS } from "@/lib/games/batting/pitch";
-import { formatPoints } from "@/lib/games/batting/score";
-import type { AimMode, BallResult, Pitch } from "@/lib/games/batting/types";
+import { LINER_HEIGHT, MOON_HEIGHT } from "@/lib/games/batting/progress";
+import { derbyOuts, formatPoints, POINTS, waysOf } from "@/lib/games/batting/score";
+import { SWINGS, type SwingId } from "@/lib/games/batting/swings";
+import type { AimMode, BallResult, Pitch, Way } from "@/lib/games/batting/types";
 import styles from "./batting.module.css";
 import type { Slip } from "./engine";
 import { Icon, Tenth } from "./ui";
@@ -16,6 +18,7 @@ export type HudState = {
   count: number | null;
   outs: number;
   aim: AimMode;
+  swing: SwingId;
   index: number;
   pitch: Pitch | null;
   released: boolean;
@@ -75,7 +78,11 @@ export function hitWord(bat: BatSpec, quality: number, just: boolean): string {
 }
 
 export function resultTitle(r: BallResult): string {
-  if (r.kind === "homer") return r.carry >= 125 ? "特大ホームラン！" : "ホームラン！";
+  if (r.kind === "homer") {
+    if (r.carry >= 125) return "特大ホームラン！";
+    if (r.apex <= LINER_HEIGHT) return "弾丸ホームラン！";
+    return r.apex >= MOON_HEIGHT ? "お月さまホームラン！" : "ホームラン！";
+  }
   if (r.caught) return "ナイスキャッチ！";
   if (r.kind === "long") return r.carry >= 90 ? "フェンスまで、もう少し！" : "長打コース！";
   if (r.kind === "hit") return "ヒット！";
@@ -85,11 +92,20 @@ export function resultTitle(r: BallResult): string {
   return r.kind === "miss" ? "空振り" : "見のがし";
 }
 
+const WAY_NAME: Record<Way, string> = { left: "左", center: "まんなか", right: "右" };
+
+/** 飛んだ向き。早く振って横へ飛べば「引っぱり」、おそければ「流し打ち」 */
+export function wayText(r: BallResult): string {
+  if (!r.way) return "";
+  return r.way === "center" ? "まんなかへ" : `${(r.err ?? 0) < 0 ? "引っぱって" : "流して"}${WAY_NAME[r.way]}へ`;
+}
+
 /** ずれのひとこと。miss は空振り */
-export function slipText({ n, why }: Slip, miss: boolean): string {
+export function slipText({ n, best, why }: Slip, miss: boolean): string {
   const far = Math.abs(n) > 1;
-  if (why === "early") return far ? "早すぎ！" : Math.abs(n) > 0.45 ? "すこし早い" : "";
-  if (why === "late") return far ? "おそすぎ！" : Math.abs(n) > 0.45 ? "すこしおそい" : "";
+  const off = Math.abs(n - best);
+  if (why === "early") return far ? "早すぎ！" : off < 0.45 ? "" : best > 0.25 ? "外角は、もうすこし引きつけて" : "すこし早い";
+  if (why === "late") return far ? "おそすぎ！" : off < 0.45 ? "" : best < -0.25 ? "内角は、もっと早めに" : "すこしおそい";
   if (why === "under") return miss ? "球の下を振った" : "球の下をたたいた";
   if (why === "over") return miss ? "球の上を振った" : "球の上をたたいた";
   if (why === "tip") return miss ? "先がとどかない" : "先っぽに当たった";
@@ -99,13 +115,15 @@ export function slipText({ n, why }: Slip, miss: boolean): string {
 
 function Timing({ slip }: { slip: HudState["slip"] }) {
   const w = 50 / (TOUCH_RATIO + 0.15);
+  // 赤いところ（いちばん飛ぶタイミング）は、コースで左右に動く
+  const best = slip?.slip.best ?? 0;
   const at = (n: number) => 50 + Math.max(-TOUCH_RATIO - 0.1, Math.min(TOUCH_RATIO + 0.1, n)) * w;
   return (
     <div className={styles.timing} aria-hidden="true">
       <small>はやい</small>
       <span className={styles.timingBar}>
         <i style={{ left: `${at(-1)}%`, right: `${100 - at(1)}%` }} data-zone="fair" />
-        <i style={{ left: `${at(-JUST_RATIO)}%`, right: `${100 - at(JUST_RATIO)}%` }} data-zone="just" />
+        <i style={{ left: `${at(best - JUST_RATIO)}%`, right: `${100 - at(best + JUST_RATIO)}%` }} data-zone="just" />
         {slip ? <b key={slip.id} style={{ left: `${at(slip.slip.n)}%` }} /> : null}
       </span>
       <small>おそい</small>
@@ -113,15 +131,44 @@ function Timing({ slip }: { slip: HudState["slip"] }) {
   );
 }
 
-export function Hud({ s, distance, onPause, newcomer }: { s: HudState; distance: RefObject<HTMLElement | null>; onPause: () => void; newcomer: boolean }) {
+/** 打ち分けのしるし。左・まんなか・右のホームランで、1つずつつく */
+function Ways({ s }: { s: HudState }) {
+  const done = !!s.call?.result.wide;
+  const on = waysOf(s.balls);
+  return (
+    <ul className={styles.ways} data-done={done || undefined} aria-label={`打ち分け。${done ? "3つそろった" : on.length ? `${on.map((w) => WAY_NAME[w]).join("と")}に、しるしがついている` : "まだ、しるしがない"}`}>
+      {(["left", "center", "right"] as const).map((w) => (
+        <li key={w} data-on={done || on.includes(w) || undefined}>
+          {w === "center" ? "中" : WAY_NAME[w]}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** 振りかたの切りかえ。もう片方の指でさわっても、振らない */
+function Swings({ value, onPick }: { value: SwingId; onPick: (id: SwingId) => void }) {
+  return (
+    <div className={styles.swings} role="group" aria-label="振りかた" onMouseDown={(e) => e.preventDefault()}>
+      {SWINGS.map((w) => (
+        <button key={w.id} type="button" data-swing={w.id} aria-pressed={value === w.id} aria-label={`${w.name}。${w.lead}`} onPointerDown={() => onPick(w.id)} onClick={() => onPick(w.id)}>
+          {w.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; distance: RefObject<HTMLElement | null>; onPause: () => void; onSwing: (id: SwingId) => void; newcomer: boolean }) {
   const total = s.balls.reduce((n, b) => n + b.points, 0);
   const score = useCount(total);
   const homers = s.balls.filter((b) => b.kind === "homer").length;
-  const outs = s.balls.length - homers;
+  const outs = derbyOuts(s.balls);
   const last = s.call?.result;
   const lastRate = s.balls[s.balls.length - 1]?.streak ?? 1;
   const good = !!last && last.points > 0;
   const tip = last && !last.just && last.kind !== "homer" ? slipText(s.call!.slip, last.kind === "miss") : "";
+  const waiting = !s.flying && !s.call && !!s.pitch;
   const guide = newcomer && s.index < 4 && !s.flying && !s.call;
   return (
     <div className={styles.hud}>
@@ -172,12 +219,15 @@ export function Hud({ s, distance, onPause, newcomer }: { s: HudState; distance:
           })}
         </ul>
       )}
-      {s.windText ? (
-        <p className={styles.windChip}>
-          <Icon name="wind" />
-          {s.windText}
-        </p>
-      ) : null}
+      <div className={styles.hudRow}>
+        <Ways s={s} />
+        {s.windText ? (
+          <p className={styles.windChip}>
+            <Icon name="wind" />
+            {s.windText}
+          </p>
+        ) : null}
+      </div>
 
       {s.word ? (
         <p key={`w${s.word.id}`} className={styles.word} data-power={s.word.power > 0.9 ? "3" : s.word.power > 0.55 ? "2" : "1"} aria-hidden="true">
@@ -209,6 +259,8 @@ export function Hud({ s, distance, onPause, newcomer }: { s: HudState; distance:
           {good && s.mode !== "derby" ? <p className={styles.callPoints}>＋{formatPoints(last.points)}</p> : null}
           <ul className={styles.callTags}>
             {last.just ? <li data-tag="just">ジャスト！</li> : null}
+            {last.kind === "homer" ? <li data-tag="way">{wayText(last)}</li> : null}
+            {last.wide ? <li data-tag="gold">{s.mode === "derby" ? "広角打法 はずれが1つもどる" : `広角打法 ＋${formatPoints(s.aim === "auto" ? POINTS.wide / 3 : POINTS.wide)}`}</li> : null}
             {last.hits.map((id) => (
               <li key={id} data-tag="target">
                 {targetOf(id).name}
@@ -224,10 +276,11 @@ export function Hud({ s, distance, onPause, newcomer }: { s: HudState; distance:
 
       <footer className={styles.hudBottom}>
         {guide ? (
-          <p className={styles.tapHint}>{s.aim === "auto" ? "球がホームベースに来る瞬間に、タップ！" : s.holding ? "球に合わせてすべらせて、はなすと振る！" : "ストライクゾーンに、指をおいてね"}</p>
+          <p className={styles.tapHint}>{s.aim === "auto" ? "球がホームベースに来る瞬間に、タップ！" : s.holding ? "しるしに合わせてすべらせて、球が来たらはなす！" : "ストライクゾーンに、指をおいてね"}</p>
         ) : lastRate > 1 && !s.call && !s.flying && s.mode !== "derby" ? (
           <p className={styles.streak}>れんぞく ×<Tenth value={lastRate} /></p>
         ) : null}
+        {s.aim === "self" && waiting ? <Swings value={s.swing} onPick={onSwing} /> : null}
         <Timing slip={s.slip} />
       </footer>
       <p className="sr-only" aria-live="polite">

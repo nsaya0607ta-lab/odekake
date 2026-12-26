@@ -29,12 +29,12 @@ export type Cage = {
 };
 
 export const CAGES: readonly Cage[] = [
-  { id: "c70", label: "70", unit: "km/h", name: "ひだまり打席", lead: "ゆっくり、ど真ん中。はじめての人に", theme: "hiru", speed: [66, 74], mix: [["straight", 3], ["slow", 1]], spread: 0.4, window: 1.35, medals: [10000, 25000, 50000], level: 1 },
-  { id: "c90", label: "90", unit: "km/h", name: "夕やけ打席", lead: "学校がえりの、あの速さ", theme: "yuyake", speed: [86, 95], mix: [["straight", 6], ["change", 1]], spread: 0.65, window: 1.16, medals: [8000, 20000, 42000], level: 2 },
-  { id: "cmix", label: "変化球", unit: "80〜105", name: "さくら打席", lead: "カーブ、スライダー、フォーク。よく見て", theme: "sakura", speed: [82, 104], mix: [["straight", 2], ["curve", 2], ["slider", 2], ["fork", 2], ["shoot", 1], ["change", 1]], spread: 0.85, window: 1.06, medals: [5000, 12000, 28000], level: 3 },
-  { id: "c110", label: "110", unit: "km/h", name: "夏まつり打席", lead: "ちょうちんの下で、ときどき変化球", theme: "matsuri", speed: [105, 115], mix: [["straight", 4], ["shoot", 1], ["slider", 1], ["curve", 1]], spread: 0.85, window: 1, medals: [6000, 14000, 30000], level: 3 },
-  { id: "c130", label: "130", unit: "km/h", name: "雪あかり打席", lead: "息が白い夜の、するどい球", theme: "yuki", speed: [125, 135], mix: [["straight", 4], ["slider", 1], ["fork", 1], ["change", 1]], spread: 0.95, window: 0.94, medals: [5000, 12000, 28000], level: 4 },
-  { id: "c150", label: "150", unit: "km/h", name: "満天の星打席", lead: "見えたときには、もう遅い", theme: "hoshi", speed: [145, 158], mix: [["straight", 5], ["fork", 1], ["slider", 1]], spread: 1, window: 0.88, medals: [4000, 11000, 27000], level: 5 },
+  { id: "c70", label: "70", unit: "km/h", name: "ひだまり打席", lead: "ゆっくり、ど真ん中。はじめての人に", theme: "hiru", speed: [66, 74], mix: [["straight", 3], ["slow", 1]], spread: 0.4, window: 1.35, medals: [11000, 32000, 78000], level: 1 },
+  { id: "c90", label: "90", unit: "km/h", name: "夕やけ打席", lead: "学校がえりの、あの速さ", theme: "yuyake", speed: [86, 95], mix: [["straight", 6], ["change", 1]], spread: 0.65, window: 1.16, medals: [8500, 28000, 72000], level: 2 },
+  { id: "cmix", label: "変化球", unit: "80〜105", name: "さくら打席", lead: "カーブ、スライダー、フォーク。よく見て", theme: "sakura", speed: [82, 104], mix: [["straight", 2], ["curve", 2], ["slider", 2], ["fork", 2], ["shoot", 1], ["change", 1]], spread: 0.85, window: 1.06, medals: [5000, 21000, 60000], level: 3 },
+  { id: "c110", label: "110", unit: "km/h", name: "夏まつり打席", lead: "ちょうちんの下で、ときどき変化球", theme: "matsuri", speed: [105, 115], mix: [["straight", 4], ["shoot", 1], ["slider", 1], ["curve", 1]], spread: 0.85, window: 1, medals: [6000, 22000, 62000], level: 3 },
+  { id: "c130", label: "130", unit: "km/h", name: "雪あかり打席", lead: "息が白い夜の、するどい球", theme: "yuki", speed: [125, 135], mix: [["straight", 4], ["slider", 1], ["fork", 1], ["change", 1]], spread: 0.95, window: 0.94, medals: [5000, 18000, 53000], level: 4 },
+  { id: "c150", label: "150", unit: "km/h", name: "満天の星打席", lead: "見えたときには、もう遅い", theme: "hoshi", speed: [145, 158], mix: [["straight", 5], ["fork", 1], ["slider", 1]], spread: 1, window: 0.88, medals: [4500, 16000, 49000], level: 5 },
 ];
 
 export const cageOf = (id: CageId): Cage => CAGES.find((c) => c.id === id) ?? CAGES[0]!;

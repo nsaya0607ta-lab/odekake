@@ -28,8 +28,8 @@ export const BATS: readonly BatSpec[] = [
   { id: "daikon", name: "だいこん", lead: "太くて、当たりやすい。重たくて、あまり飛ばない", power: 0.975, meet: 1.18, thick: 0.063, timing: 0.96, sound: "daikon", need: 10, trail: ["#ffffff", "#9fd98a"] },
   { id: "bone", name: "ほね", lead: "フレブルが、じっと見ている", power: 1.02, meet: 0.98, thick: 0.041, timing: 0.99, sound: "bone", need: 14, trail: ["#ffffff", "#ffd9c2"] },
   { id: "negi", name: "ねぎ", lead: "ほそくて速い。よく飛ぶが、当てにくい", power: 1.03, meet: 0.9, thick: 0.034, timing: 1.04, sound: "negi", need: 18, trail: ["#f3ffe0", "#6fce6a"] },
-  { id: "kanabo", name: "鬼の金棒", lead: "とんでもなく飛ぶ。当てるのは、むずかしい", power: 1.075, meet: 0.9, thick: 0.056, timing: 0.91, sound: "iron", need: 23, trail: ["#ffe3c2", "#ff5a3c"] },
-  { id: "gold", name: "黄金のバット", lead: "この店のあるじの証", power: 1.04, meet: 1.1, thick: 0.045, timing: 1.02, sound: "gold", need: 30, trail: ["#fffbe0", "#ffcf3f"] },
+  { id: "kanabo", name: "鬼の金棒", lead: "とんでもなく飛ぶ。当てるのは、むずかしい", power: 1.06, meet: 0.9, thick: 0.056, timing: 0.91, sound: "iron", need: 23, trail: ["#ffe3c2", "#ff5a3c"] },
+  { id: "gold", name: "黄金のバット", lead: "この店のあるじの証", power: 1.03, meet: 1.1, thick: 0.045, timing: 1.02, sound: "gold", need: 30, trail: ["#fffbe0", "#ffcf3f"] },
 ];
 
 export const batOf = (id: BatId): BatSpec => BATS.find((b) => b.id === id) ?? BATS[0]!;

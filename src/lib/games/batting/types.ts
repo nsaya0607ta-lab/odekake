@@ -23,7 +23,7 @@ export type AimMode = "auto" | "self";
 
 export type BatId = "wood" | "metal" | "baguette" | "daikon" | "bone" | "negi" | "kanabo" | "gold";
 
-export type TargetId = "machine" | "taiko" | "bell" | "balloonA" | "balloonB" | "screen" | "board" | "neko" | "wheel";
+export type TargetId = "machine" | "taiko" | "bell" | "balloonA" | "balloonB" | "screen" | "board" | "neko" | "daruma" | "tako" | "wheel";
 
 /** バットに当たった瞬間の打球 */
 export type Launch = {
@@ -84,6 +84,9 @@ export type Flight = {
   hits: TargetId[];
 };
 
+/** ホームランが飛んだ向き（打席から見て） */
+export type Way = "left" | "center" | "right";
+
 export type ResultKind = "homer" | "long" | "hit" | "fly" | "ground" | "foul" | "miss" | "take";
 
 /** 1球の結果 */
@@ -102,6 +105,12 @@ export type BallResult = {
   hits: TargetId[];
   /** つづけて打っているときの倍率 */
   streak: number;
+  /** いちばん高いところ（m） */
+  apex: number;
+  /** 飛んだ向き。前に飛ばなかったら null */
+  way: Way | null;
+  /** この球で、左・まんなか・右のホームランがそろった（広角打法） */
+  wide: boolean;
   /** 打球マップ用：落ちた場所 */
   land: { x: number; z: number } | null;
 };

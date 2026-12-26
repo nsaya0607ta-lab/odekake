@@ -31,8 +31,13 @@ export const SWING_LEAD = 0.05;
 export const FAIR_WINDOW = 0.058;
 /** これより大きくずれると空振り（FAIR_WINDOW の何倍か） */
 export const TOUCH_RATIO = 1.65;
-/** ジャストミートになるずれ（FAIR_WINDOW の何倍か） */
+/** ジャストミートになるずれ（いちばん飛ぶタイミングから、FAIR_WINDOW の何倍か） */
 export const JUST_RATIO = 0.22;
+/**
+ * いちばん飛ぶタイミングは、コースで変わる。ストライクゾーンのはしの球で、まんなかからどれだけずれるか（FAIR_WINDOW の何倍か）。
+ * 内角は早めに引っぱり、外角はおそめに流すと、左右へも強く飛ぶ
+ */
+export const COURSE_SHIFT = 0.52;
 /**
  * 「ねらって打つ」の当たる広さ（m）。画面に出ているバットの形に、球が重なれば当たる。
  * 上下は、バットの太さ（bats.ts の thick）に、球のぶん（BALL_TOUCH）を足したところまで。
@@ -103,6 +108,8 @@ export const TARGETS: readonly TargetSpec[] = [
   { id: "screen", name: "バックスクリーン", shout: "バックスクリーン直撃！", points: 1500, pos: { x: 0, y: 11, z: -112 }, shape: "box", r: 13, h: 5.6, lead: "まんなか深く。大きなスコアボード" },
   { id: "board", name: "ホームランの的", shout: "ホームランの的に命中！", points: 3000, pos: { x: 0, y: 22.4, z: -111 }, shape: "disc", r: 5, lead: "スコアボードの上で光る、丸い看板" },
   { id: "neko", name: "まねきねこ", shout: "福、いただきました！", points: 2000, pos: { x: -39, y: 9, z: -99.5 }, shape: "ball", r: 7, lead: "左の柵のむこうで、手まねき" },
+  { id: "daruma", name: "大だるま", shout: "だるまに、目が入った！", points: 2500, pos: { x: -55, y: 7.6, z: -87 }, shape: "ball", r: 6.6, lead: "左の柵のむこう、はしのほう。右打ちなら、内角を引っぱって" },
+  { id: "tako", name: "たこ焼きのたこ", shout: "たこが、目をまわした！", points: 2500, pos: { x: 58, y: 7.6, z: -83 }, shape: "ball", r: 6.6, lead: "右の柵のむこう、はしのほう。右打ちなら、外角を流して" },
   { id: "wheel", name: "観覧車", shout: "観覧車まで届いた！", points: 4000, pos: { x: 35, y: 18.5, z: -99 }, shape: "disc", r: 16, lead: "右の柵のむこう。大きく、すこしおそく" },
 ];
 

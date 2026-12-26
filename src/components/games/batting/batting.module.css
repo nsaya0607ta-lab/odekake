@@ -790,11 +790,104 @@
   align-items: center;
   gap: 4px;
   width: fit-content;
-  margin: 6px auto 0;
+  margin: 0;
   padding: 2px 11px 2px 7px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.9);
   font-size: 13px;
+}
+
+.hudRow {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+}
+
+/* 打ち分けのしるし（左・中・右） */
+.ways {
+  display: flex;
+  gap: 3px;
+  margin: 0;
+  padding: 3px;
+  border-radius: 99px;
+  background: rgba(14, 32, 30, 0.62);
+  list-style: none;
+}
+
+.ways li {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 22px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.ways li[data-on] {
+  background: #ff5b45;
+  color: #fff;
+  animation: lampOn 0.4s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+.ways[data-done] li {
+  background: var(--yellow);
+  color: #5a3200;
+}
+
+@keyframes lampOn {
+  from {
+    transform: scale(1.7);
+  }
+}
+
+/* 振りかたの切りかえ */
+.swings {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.25fr;
+  gap: 4px;
+  width: min(100%, 340px);
+  padding: 4px;
+  border-radius: 17px;
+  background: rgba(14, 32, 30, 0.72);
+  pointer-events: auto;
+}
+
+.swings button {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  white-space: nowrap;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.swings button[aria-pressed="true"] {
+  background: #fff3c4;
+  color: #17302c;
+}
+
+.swings button[data-swing="meet"][aria-pressed="true"] {
+  background: #a6ecff;
+}
+
+.swings button[data-swing="full"][aria-pressed="true"] {
+  background: #ff5b45;
+  color: #fff;
+}
+
+.swings button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 1px;
 }
 
 /* 音の文字。ふちは影をかさねて作る */
@@ -1018,6 +1111,11 @@
 
 .callTags li[data-tag="target"] {
   background: var(--green);
+  color: #fff;
+}
+
+.callTags li[data-tag="way"] {
+  background: #1f5c49;
   color: #fff;
 }
 
@@ -1893,6 +1991,41 @@
   font-size: 14px;
 }
 
+.swingList {
+  display: grid;
+  gap: 5px;
+  margin: 7px 0 8px;
+}
+
+.swingList > div {
+  display: grid;
+  grid-template-columns: 7.2em 1fr;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.swingList dt {
+  padding: 5px 0;
+  border-radius: 10px;
+  background: #fff3c4;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.swingList [data-swing="meet"] dt {
+  background: #a6ecff;
+}
+
+.swingList [data-swing="full"] dt {
+  background: #d8412c;
+  color: #fff;
+}
+
+.swingList dd {
+  margin: 0;
+}
+
 .points dt small {
   display: block;
   font-size: 12px;
@@ -2009,6 +2142,29 @@
     bottom: max(14px, env(safe-area-inset-bottom));
     left: max(14px, env(safe-area-inset-left));
     max-width: 205px;
+  }
+
+  /* 振りかたのボタンは、右下へたてに */
+  .swings {
+    position: fixed;
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    grid-template-columns: 1fr;
+    width: 122px;
+  }
+
+  .swings button {
+    min-height: 40px;
+  }
+
+  /* 打ち分けのしるしと風は、左上の「ひとやすみ」の下へ */
+  .hudRow {
+    position: fixed;
+    top: calc(max(8px, env(safe-area-inset-top)) + 52px);
+    left: max(10px, env(safe-area-inset-left));
+    flex-direction: column;
+    align-items: flex-start;
+    margin: 0;
   }
 
   .panel {
