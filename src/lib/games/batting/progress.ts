@@ -25,6 +25,8 @@ export type SaveData = {
   daily: Record<string, number>;
   stamps: string[];
   bat: BatId;
+  /** バットだなで、もう見たバット（とどいていて、まだ見ていないものに「NEW」をつける） */
+  seenBats: BatId[];
   hand: Hand;
   aim: AimMode;
   /** 「ねらって打つ」の振りかた */
@@ -41,7 +43,7 @@ export type SaveData = {
 };
 
 export function emptySave(): SaveData {
-  return { v: 2, cages: {}, derby: null, daily: {}, stamps: [], bat: "wood", hand: "right", aim: "self", swing: "normal", cage: "c70", total: { swings: 0, fair: 0, homers: 0, catches: 0, far: 0 }, seen: false, pitcher: emptyPitcher(), game: emptyGames() };
+  return { v: 2, cages: {}, derby: null, daily: {}, stamps: [], bat: "wood", seenBats: ["wood"], hand: "right", aim: "self", swing: "normal", cage: "c70", total: { swings: 0, fair: 0, homers: 0, catches: 0, far: 0 }, seen: false, pitcher: emptyPitcher(), game: emptyGames() };
 }
 
 export const saveKey = (userId: string): string => `odekake_batting_v2:${userId}`;
@@ -97,6 +99,12 @@ export function shownMedal(save: SaveData, where: CageId | "derby"): Medal {
 /** バットがひらくスタンプの数。試合のスタンプも、数に入る */
 export const batStamps = (save: SaveData): number => save.stamps.length + save.game.stamps.length;
 export const hasBat = (save: SaveData, bat: BatSpec): boolean => batStamps(save) >= bat.need;
+/** とどいていて、まだ見ていないバット */
+export const freshBats = (save: SaveData): readonly BatSpec[] => BATS.filter((b) => hasBat(save, b) && !save.seenBats.includes(b.id));
+/** バットだなを見た */
+export const seeBats = (save: SaveData): SaveData => (freshBats(save).length ? { ...save, seenBats: BATS.filter((b) => save.seenBats.includes(b.id) || hasBat(save, b)).map((b) => b.id) } : save);
+/** 「見たバット」をおぼえるようになるまえの記録では、そのころからある8本は、もう見たことにする */
+const FIRST_BATS: readonly BatId[] = ["wood", "metal", "baguette", "daikon", "bone", "negi", "kanabo", "gold"];
 
 /** きょうまで何日つづけて「きょうの20球」を遊んだか（きょうがまだなら、きのうまで） */
 export function dailyStreak(save: SaveData, today: string): number {
@@ -223,6 +231,8 @@ export function parseSave(text: string | null): SaveData {
   // バットは、試合のスタンプも数えるので、さいごに見る
   const bat = BATS.find((b) => b.id === raw.bat);
   if (bat && hasBat(save, bat)) save.bat = bat.id;
+  const seen: readonly unknown[] = Array.isArray(raw.seenBats) ? raw.seenBats : FIRST_BATS;
+  save.seenBats = BATS.filter((b) => b.id === "wood" || (seen.includes(b.id) && hasBat(save, b))).map((b) => b.id);
   return save;
 }
 

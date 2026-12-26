@@ -1314,14 +1314,14 @@ select pg_temp.record('バッティング: 良いほうだけがのこる（点�
   and (select count(*) from public.batting_scores where user_id = :'alice') = 2);
 select pg_temp.expect_ok('バッティング: フレンドも送れる（きょうの20球も）', :'bob',
   format($q$select public.record_batting_scores('[{"board":"c90","score":120000,"homers":16,"far":129},{"board":"%s","score":50000,"homers":6,"far":125}]')$q$, (timezone('Asia/Tokyo', now()))::date));
-select pg_temp.expect_ok('バッティング: フレンドではない人も、自分のぶんは送れる', :'carol',
-  $q$select public.record_batting_scores('[{"board":"c90","score":130000,"homers":18,"far":133}]')$q$);
+select pg_temp.expect_ok('バッティング: フレンドではない人も、自分のぶんは送れる（160 の打席も）', :'carol',
+  $q$select public.record_batting_scores('[{"board":"c90","score":130000,"homers":18,"far":133},{"board":"c160","score":62390,"homers":5,"far":143.5}]')$q$);
 select pg_temp.record('バッティング: 見えるのは、自分とフレンドだけ',
   pg_temp.batting_as(:'alice') = jsonb_build_object(
     :'alice', jsonb_build_object('me', true, 'scores', jsonb_build_object('c90', 114560, 'derby', 21)),
     :'bob', jsonb_build_object('me', false, 'scores', jsonb_build_object('c90', 120000, ((timezone('Asia/Tokyo', now()))::date)::text, 50000)))
   and pg_temp.batting_as(:'carol') = jsonb_build_object(
-    :'carol', jsonb_build_object('me', true, 'scores', jsonb_build_object('c90', 130000))));
+    :'carol', jsonb_build_object('me', true, 'scores', jsonb_build_object('c90', 130000, 'c160', 62390))));
 select pg_temp.record('バッティング: きょうの20球は、きいた日のぶんだけ',
   pg_temp.batting_as(:'alice', (timezone('Asia/Tokyo', now()))::date - 1) -> :'bob' -> 'scores' = jsonb_build_object('c90', 120000));
 select pg_temp.expect_count('バッティング: 表を直接読めるのは、自分の行だけ', :'alice', 'select * from public.batting_scores', 2);

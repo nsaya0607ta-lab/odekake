@@ -2,8 +2,8 @@
 import { GOLD_BALLS, ZONE } from "./config";
 import type { Pitch, PitchKind } from "./types";
 
-export type ThemeId = "hiru" | "yuyake" | "sakura" | "matsuri" | "yuki" | "hoshi" | "momiji";
-export type CageId = "c70" | "c90" | "c110" | "c130" | "c150" | "cany";
+export type ThemeId = "hiru" | "yuyake" | "sakura" | "matsuri" | "yuki" | "hoshi" | "aurora" | "momiji";
+export type CageId = "c70" | "c90" | "c110" | "c130" | "c150" | "c160" | "cany";
 
 type Mix = readonly (readonly [PitchKind, number])[];
 /** 球速（km/h）と、そのときのタイミングの広さ。あいだは、なめらかにつなぐ */
@@ -28,7 +28,7 @@ export type Cage = {
   secret?: boolean;
   /** 銅・銀・金・プラチナのメダルの点 */
   medals: readonly [number, number, number, number];
-  /** むずかしさ（星の数 1〜5） */
+  /** むずかしさ（カードの球の数。5つまでで、160 だけ、わくをはみ出して6つ） */
   level: number;
 };
 
@@ -41,6 +41,7 @@ export const CAGES: readonly Cage[] = [
   { id: "c110", label: "110", unit: "km/h", name: "夏まつり打席", lead: "ちょうちんの下で、変化球がそろいぶみ", theme: "matsuri", speed: [105, 115], mix: [["straight", 5], ["curve", 2], ["slider", 2], ["shoot", 1], ["change", 1], ["fork", 1]], spread: 0.85, window: 1, medals: [5500, 22000, 78000, 160000], level: 3 },
   { id: "c130", label: "130", unit: "km/h", name: "雪あかり打席", lead: "息が白い夜の、するどい球と、落ちるフォーク", theme: "yuki", speed: [125, 135], mix: [["straight", 5], ["slider", 2], ["fork", 2], ["curve", 1], ["change", 1], ["shoot", 1]], spread: 0.95, window: 0.94, medals: [3500, 18000, 71000, 165000], level: 4 },
   { id: "c150", label: "150", unit: "km/h", name: "満天の星打席", lead: "見えたときには、もう遅い。曲がったら、もっとおそい", theme: "hoshi", speed: [145, 158], mix: [["straight", 6], ["fork", 2], ["slider", 2], ["shoot", 1], ["curve", 1], ["change", 1]], spread: 1, window: 0.88, medals: [3000, 17000, 68000, 168000], level: 5 },
+  { id: "c160", label: "160", unit: "km/h", name: "オーロラ打席", lead: "まばたきしたら、もう後ろ。北の空の、いちばん速い球", theme: "aurora", speed: [156, 166], mix: [["straight", 6], ["fork", 2], ["slider", 2], ["shoot", 1], ["curve", 1], ["change", 1]], spread: 1, window: 0.8, medals: [3000, 15000, 59000, 167000], level: 6 },
   // 球種も速さも、1球ごとにくじ引き。タイミングの広さは、その速さの打席と同じにする
   { id: "cany", label: "ランダム", unit: "60〜155", name: "もみじ打席", lead: "球種も速さも、秋の空みたいに気まぐれ", theme: "momiji", speed: [72, 155], mix: [["straight", 10], ["curve", 3], ["slider", 3], ["fork", 3], ["shoot", 3], ["change", 3]], spread: 0.85, window: PACE_WINDOW, secret: true, medals: [5000, 21000, 76000, 160000], level: 5 },
 ];
@@ -125,10 +126,14 @@ export type Daily = { date: string; cage: Cage; pitches: Pitch[]; wind: { x: num
 
 const WINDS = ["追い風", "向かい風", "左へ", "右へ"] as const;
 
+/** 打席をふやしても、その日の打席が、とちゅうで変わらないように：この日から、160 もえらばれる */
+const DAILY_160 = "2027-01-01";
+
 /** きょうの20球：みんな同じ打席・同じ配球・同じ風 */
 export function dailyOf(date: string, count: number): Daily {
   const rng = createRng(hashText(`batting:${date}`));
-  const cage = CAGES[Math.floor(rng() * CAGES.length)]!;
+  const cages = date < DAILY_160 ? CAGES.filter((c) => c.id !== "c160") : CAGES;
+  const cage = cages[Math.floor(rng() * cages.length)]!;
   const seed = Math.floor(rng() * 2 ** 32);
   const way = Math.floor(rng() * 4);
   const power = 1 + Math.floor(rng() * 4);

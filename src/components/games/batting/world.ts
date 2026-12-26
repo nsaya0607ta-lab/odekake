@@ -24,7 +24,7 @@ void main() {
 
 const SKY_FRAG = /* glsl */ `
 uniform vec3 uTop, uMid, uLow, uSun, uLit, uShade, uSunDir;
-uniform float uSunSize, uSunGlow, uCloud, uStars, uTime;
+uniform float uSunSize, uSunGlow, uCloud, uStars, uAurora, uTime;
 uniform sampler2D uNoise;
 varying vec3 vDir;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
@@ -49,6 +49,21 @@ void main() {
     float band = exp(-pow((d.x * 0.72 + d.y * 0.7 - 0.42) * 3.4, 2.0));
     float dust = texture2D(uNoise, d.xy * 1.3 + 0.2).r;
     c += vec3(0.42, 0.5, 0.86) * band * smoothstep(0.32, 0.8, dust) * max(uStars - 0.75, 0.0) * 0.55;
+  }
+  if (uAurora > 0.01 && y > 0.02) {
+    // オーロラ：ゆれる幕を3まい。すそは明るい緑で、上へいくほど、むらさきにうすれる
+    float a = atan(d.x, -d.z);
+    for (int i = 0; i < 3; i++) {
+      float n = float(i);
+      float t = uTime * (0.05 + 0.015 * n);
+      float wave = sin(a * (2.0 + n) + t * 1.7 + n * 2.1) * 0.055 + sin(a * (5.0 + n * 2.0) - t * 2.6 + n) * 0.022;
+      float h = y - (0.2 + 0.13 * n + wave);
+      float folds = texture2D(uNoise, vec2(a * (0.55 + 0.12 * n) + wave * 1.4 + t * 0.06, 0.13 + n * 0.31)).r;
+      float rays = texture2D(uNoise, vec2(a * 4.2 + wave * 5.0 - t * 0.1, 0.57 + n * 0.17 + h * 0.05)).b;
+      float veil = smoothstep(-0.02, 0.025, h) * exp(-max(h, 0.0) * (6.5 - n)) * smoothstep(0.3, 0.7, folds) * (0.45 + 0.9 * rays);
+      vec3 tint = mix(vec3(0.16, 1.0, 0.56), vec3(0.52, 0.3, 1.0), smoothstep(0.03, 0.3, h));
+      c += tint * veil * uAurora * (0.95 - 0.2 * n);
+    }
   }
   // 太陽・月
   float disc = smoothstep(uSunSize, mix(uSunSize, 1.0, 0.28), s);
@@ -190,6 +205,16 @@ const rand = (seed: number) => {
 /** 球が落ちたときの、町の高さ（家は屋根、木はこずえ）。飛んでいく球を、めりこませないためだけに使う */
 export type Top = { y: number; kind: "stand" | "roof" | "tree" | "ground" };
 
+/** 町と柵のまわりの、大きいもの：[x, z, 半径, 高さ]（まねきねこ・だるま・たこ・観覧車・照明塔・えんとつ） */
+const BIG = [
+  [targetOf("neko").pos.x, targetOf("neko").pos.z, 8, 18],
+  [targetOf("daruma").pos.x, targetOf("daruma").pos.z, 7.4, 15.5],
+  [targetOf("tako").pos.x, targetOf("tako").pos.z, 7.4, 16],
+  ...[-14, -7, 0, 7, 14].map((d) => [targetOf("wheel").pos.x + d, targetOf("wheel").pos.z, 5, 18.5 + Math.sqrt(17.5 * 17.5 - d * d)] as const),
+  [-66, -90, 5, 37], [66, -90, 5, 37], [-52, -46, 5, 34], [52, -46, 5, 34],
+  [-27, -133, 3, 28],
+] as const;
+
 /** 当たった的の、ゆれ・光りかた */
 type Hit = { at: number; power: number };
 
@@ -263,7 +288,7 @@ export class World {
     this.board = new ScoreBoard(font);
 
     const u = (v: unknown): THREE.IUniform => ({ value: v });
-    this.sky = { uTop: u(new THREE.Color()), uMid: u(new THREE.Color()), uLow: u(new THREE.Color()), uSun: u(new THREE.Color()), uLit: u(new THREE.Color()), uShade: u(new THREE.Color()), uSunDir: u(new THREE.Vector3()), uSunSize: u(1), uSunGlow: u(0), uCloud: u(0), uStars: u(0), uTime: u(0), uNoise: u(this.noise) };
+    this.sky = { uTop: u(new THREE.Color()), uMid: u(new THREE.Color()), uLow: u(new THREE.Color()), uSun: u(new THREE.Color()), uLit: u(new THREE.Color()), uShade: u(new THREE.Color()), uSunDir: u(new THREE.Vector3()), uSunSize: u(1), uSunGlow: u(0), uCloud: u(0), uStars: u(0), uAurora: u(0), uTime: u(0), uNoise: u(this.noise) };
     const sky = new THREE.Mesh(new THREE.SphereGeometry(10, 40, 24), new THREE.ShaderMaterial({ uniforms: this.sky, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, depthTest: true }));
     sky.frustumCulled = false;
     sky.renderOrder = -10;
@@ -1154,6 +1179,25 @@ export class World {
     return top;
   }
 
+  /** カメラがよけるもの（家・木・客席に、スコアボード・観覧車・照明塔・えんとつなどを足したもの）の高さ */
+  tallAt(x: number, z: number): number {
+    let y = this.topAt(x, z).y;
+    for (const [ox, oz, r, high] of BIG) if (high > y && Math.hypot(x - ox, z - oz) < r) y = high;
+    if (Math.abs(x) < 15.5 && z > -115.5 && z < -110) y = Math.max(y, Math.abs(x) < 6 ? 28 : 20);
+    return y;
+  }
+
+  /** 柵のむこうの大きなもの（まねきねこ・だるま・たこ・スコアボードと、その上の丸い看板）の中か。球は、そこで止まる */
+  solidAt(x: number, y: number, z: number): boolean {
+    for (const id of ["neko", "daruma", "tako"] as const) {
+      const { pos, r } = targetOf(id);
+      if (Math.hypot(x - pos.x, y - pos.y, z - pos.z) < r) return true;
+    }
+    if (z > -110.4 || z < -114) return false;
+    const { pos, r } = targetOf("board");
+    return Math.hypot(x - pos.x, y - pos.y) < r || (Math.abs(x) < 15 && y < 19 && y > 4);
+  }
+
   /** マシンの前の札 */
   setPlate(text: string): void {
     this.plate.write(text);
@@ -1214,6 +1258,7 @@ export class World {
     (this.cloud.uShade!.value as THREE.Color).copy(t.cloudShade);
     this.cloud.uAmount!.value = Math.min(1, Math.max(0, (t.cloud - 0.08) / 0.4));
     s.uStars!.value = t.stars;
+    s.uAurora!.value = t.aurora;
     this.hemi.color.copy(t.hemiSky);
     this.hemi.groundColor.copy(t.hemiGround);
     this.hemi.intensity = t.hemi;

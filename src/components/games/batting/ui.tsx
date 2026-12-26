@@ -110,7 +110,7 @@ const GLYPH: Record<string, string> = {
   "g-first": "勝", "g-come": "逆", "g-walk": "別", "g-shut": "零", "g-close": "逃", "g-extra": "延", "g-mercy": "倒", "g-grand": "満", "g-hr3": "花", "g-two": "刀", "g-big": "攻", "g-row3": "連", "g-all": "天",
   "f-first": "初", "f-row3": "三", "f-130": "130", "f-140": "140", "f-twin": "双", "f-wide": "広", "f-oppo": "流", "f-liner": "弾", "f-moon": "月", "f-all": "全", "f-catch": "犬", "f-100": "百", "f-cages": "巡", "f-days3": "日",
 };
-const LABEL: Record<string, string> = { c70: "70", c90: "90", cmix: "変化", c110: "110", c130: "130", c150: "150", cany: "？", derby: "祭", neko: "猫", usagi: "兎", shiba: "柴", kuma: "熊", tora: "虎" };
+const LABEL: Record<string, string> = { c70: "70", c90: "90", cmix: "変化", c110: "110", c130: "130", c150: "150", c160: "160", cany: "？", derby: "祭", neko: "猫", usagi: "兎", shiba: "柴", kuma: "熊", tora: "虎" };
 
 /** 朱肉でおした、まるいスタンプ */
 export function StampMark({ stamp, on, fresh }: { stamp: Pick<Stamp, "id" | "group"> | PitcherStamp | GameStamp; on: boolean; fresh?: boolean }) {

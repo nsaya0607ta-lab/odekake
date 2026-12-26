@@ -448,7 +448,7 @@ export function noteOf(t: Turn, slip: Slip | null, batting = false): Omit<NonNul
   if (!batting) return { text: turnNote(t), scored, good: t.call !== "ball" && t.finish !== "hit" };
   const safe = t.finish === "hit" || t.finish === "walk";
   const text =
-    t.play?.hit === 4 ? `${Math.round(t.flight!.carry)}メートル！`
+    t.play?.hit === 4 ? "はいったー！"
     : t.call === "ball" ? (t.finish ? "よくえらんだ！" : "よく見た！")
     : t.call === "strike" ? "わくの中だった"
     : t.finish === "hit" || !slip ? "" : slipText(slip, t.call === "swing");

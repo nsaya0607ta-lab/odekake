@@ -8,6 +8,7 @@
  *   node scripts/batting.mjs bots [人数(120)] [auto|self] [meet|normal|full] … 手がぶれるボットに遊ばせて、打席ごとの点・ホームランの数・メダルのわりあいを出す
  *   node scripts/batting.mjs spray [人数(60)] [auto|self] [振りかた] … ホームランが飛ぶ向きと高さの、わりあい
  *   node scripts/batting.mjs swings [人数(60)] … 振りかた3つの、腕前ごとの平均点
+ *   node scripts/batting.mjs bats [人数(60)] [振りかた|auto] [打席…] … バットごとの、腕前ごとの平均点と、いちばんいい当たりの飛距離
  *   node scripts/batting.mjs map               … タイミングと高さごとの、飛距離の表
  *   node scripts/batting.mjs targets [バットのid…] … それぞれの的に、どんなスイングで当たるか
  *
@@ -213,8 +214,8 @@ function verify() {
         if (c && Math.abs(tip) > 0.15) ok(c.launch.ev < hit(0, up).launch.ev, `${b.name}：はしに当たったほうが強い`);
       }
       ok(hit(0, C.BEST_DY).just, `${b.name}：しんで打ってもジャストにならない`);
-      ok(hit(0, Math.min(0.065, reach - 0.002)).launch.la > hit(0, C.BEST_DY).launch.la && hit(0, C.BEST_DY - 0.06).launch.la < 5, `${b.name}：球の下をたたくと上がり、上をたたくところがるはず`);
-      ok(hit(0, 0).launch.la > 10 && hit(0, 0).launch.la < hit(0, C.BEST_DY).launch.la && hit(0, 0).quality > 0.8, `${b.name}：見えているバットのまんなかで打っても、いい当たりにならない`);
+      ok(hit(0, Math.min(0.065, reach - 0.002)).launch.la > hit(0, C.BEST_DY).launch.la && hit(0, C.BEST_DY - 0.06).launch.la < 5 + Math.max(0, b.lift), `${b.name}：球の下をたたくと上がり、上をたたくところがるはず`);
+      ok(hit(0, 0).launch.la > 10 + Math.min(0, b.lift) && hit(0, 0).launch.la < hit(0, C.BEST_DY).launch.la && hit(0, 0).quality > 0.8, `${b.name}：見えているバットのまんなかで打っても、いい当たりにならない`);
     }
   });
 
@@ -313,6 +314,27 @@ function verify() {
     ok(best("kanabo") >= 140, `鬼の金棒で140mにとどかない（${far.toFixed(1)}m）`);
   });
 
+  part("バットのくせ：高く上がる・低くするどい・速い球に強い・おそい球に強い・威力MAX", () => {
+    const solid = (b, v, style = plain) => swing({ kind: "straight", speed: v, x: 0, y: 0.8, gold: false }, 0, { mode: "self", bat: b, style, aim: { x: 0, y: 0.8 - C.BEST_DY } });
+    for (const key of ["id", "name", "lead", "sound"]) ok(new Set(B.BATS.map((b) => b[key])).size === B.BATS.length, `バットの ${key} が重なっている`);
+    for (const b of B.BATS) {
+      ok(near(solid(b, 110).contact.launch.la - solid(bat, 110).contact.launch.la, b.lift), `${b.name}：打球の高さのくせ`);
+      ok(near(K.batSpeed(C.EVEN_SPEED, b), K.solidSpeed(C.EVEN_SPEED) * b.power), `${b.name}：${C.EVEN_SPEED}km/h での打球の速さが、ほかのバットとそろわない`);
+      // ほんものの式のとおり：はねかえり q のバットの、打球の速さ ＝ q × 届いた球の速さ ＋（1＋q）× そのバットの速さ
+      const own = (K.solidSpeed(C.EVEN_SPEED) - b.bounce * C.PLATE_RATE * C.EVEN_SPEED) / (1 + b.bounce);
+      for (const v of [70, 110, 150]) ok(near(K.batSpeed(v, b) / b.power, b.bounce * C.PLATE_RATE * v + (1 + b.bounce) * own) && own > 80 && own < 130, `${b.name}：打球の速さが、はねかえりの式とちがう`);
+      const rate = (v) => K.batSpeed(v, b) / K.solidSpeed(v) / b.power;
+      ok(Math.sign(Math.round((rate(150) - 1) * 1e6)) === Math.sign(Math.round((b.bounce - C.BOUNCE) * 1e6)) && Math.sign(Math.round((rate(70) - 1) * 1e6)) === -Math.sign(Math.round((b.bounce - C.BOUNCE) * 1e6)), `${b.name}：速い球・おそい球への強さが逆`);
+    }
+    // 威力MAX のロケットは、どの速さ・どの振りかたでも、いちばん飛ぶ。そのかわり、いちばん当てにくい
+    const rocket = B.batOf("rocket");
+    for (const b of B.BATS) if (b !== rocket) {
+      for (const style of W.SWINGS) for (const v of [70, 110, 150]) ok(solid(rocket, v, style).flight.carry > solid(b, v, style).flight.carry + 4, `${v}km/h・${style.name}：ロケットより、${b.name}のほうが飛ぶ`);
+      ok(rocket.timing < b.timing * 0.7 && rocket.meet < b.meet * 0.9, `ロケットより、${b.name}のほうが当てにくい`);
+    }
+    for (const style of W.SWINGS) for (const b of B.BATS) ok(solid(b, 156, style).flight.carry < 200, `${b.name}・${style.name}：飛びすぎる`);
+  });
+
   part("打ち分け：左・まんなか・右のどこへも、ホームランが打てる。そろうとボーナス", () => {
     // ほんものの野球と同じ：打球の速さ ＝ 0.2 × 届いた球の速さ ＋ 1.2 × バットの速さ。同じ当たりなら、速い球ほど遠くへ飛ぶ
     {
@@ -322,8 +344,10 @@ function verify() {
       for (const b of B.BATS) for (const style of W.SWINGS) for (const mode of ["self", "auto"]) for (const [n, up] of [[0, 0.02], [0.2, 0.03], [-0.3, 0.01]]) {
         const at = [70, 90, 110, 130, 150].map((v) => swing({ kind: "straight", speed: v, x: 0, y: 0.8, gold: false }, n * K.fairWindow(1, b, style), { mode, bat: b, style, aim: { x: 0, y: 0.8 - up } }));
         const same = at.every((r) => r && near(r.contact.launch.la, at[0].contact.launch.la) && near(r.contact.launch.spray, at[0].contact.launch.spray));
-        ok(same && at.every((r, i) => !i || r.contact.launch.ev > at[i - 1].contact.launch.ev + 2), `${b.name}・${style.name}：速い球なのに、打球が速くならない`);
-        if (n === 0 && up === 0.02) ok(at.every((r, i) => !i || r.flight.carry > at[i - 1].flight.carry + 2) && at[4].flight.carry - at[0].flight.carry > 10, `${b.name}・${style.name}：いい当たりが、速い球で遠くへ飛ばない`);
+        // はねかえりのちいさいバットは、差もちいさい
+        const k = Math.min(1, b.bounce / C.BOUNCE);
+        ok(same && at.every((r, i) => !i || r.contact.launch.ev > at[i - 1].contact.launch.ev + 2 * k), `${b.name}・${style.name}：速い球なのに、打球が速くならない`);
+        if (n === 0 && up === 0.02) ok(at.every((r, i) => !i || r.flight.carry > at[i - 1].flight.carry + 2 * k) && at[4].flight.carry - at[0].flight.carry > 10 * k, `${b.name}・${style.name}：いい当たりが、速い球で遠くへ飛ばない`);
       }
     }
     for (const mode of ["self", "auto"]) for (const hand of ["right", "left"]) for (const style of W.SWINGS) {
@@ -395,6 +419,8 @@ function verify() {
     for (let v = 55; v < 165; v += 1) ok(G.windowOf(any, { speed: v + 1 }) <= G.windowOf(any, { speed: v }) && G.windowOf(any, { speed: v }) >= 0.88 && G.windowOf(any, { speed: v }) <= 1.35, `ランダム：${v}km/h のタイミングの広さ`);
     const days = Array.from({ length: 120 }, (_, i) => new Date(Date.UTC(2026, 11, 25 + i)).toISOString().slice(0, 10));
     ok(new Set(days.map((d) => G.dailyOf(d, 20).cage.id)).size === G.CAGES.length, "きょうの20球に、出てこない打席がある");
+    // 160 をふやすまえの日の「きょうの20球」は、前のまま
+    ok(["2026-12-25", "2026-12-26", "2026-12-27", "2026-12-31"].map((d) => G.dailyOf(d, 20).cage.id).join() === "c70,c150,c110,cany", "前の日の「きょうの20球」が変わった");
     ok(days.every((d) => JSON.stringify(G.dailyOf(d, 20)) === JSON.stringify(G.dailyOf(d, 20))), "きょうの20球が毎回ちがう");
     ok(new Set(days.map((d) => JSON.stringify(G.dailyOf(d, 20).pitches))).size === days.length, "ちがう日に同じ配球");
     let slow = 0;
@@ -433,6 +459,12 @@ function verify() {
     ok(v1.v === 2 && v1.stamps.length === 3 && v1.bat === "metal" && v1.hand === "left" && v1.cage === "c90" && v1.total.homers === 20 && v1.cages.c70.plays === 4 && v1.daily["2026-12-25"] === 0, "前の記録（v1）の、引きつぐものがへった");
     ok(v1.cages.c70.score === 0 && v1.derby === null && v1.aim === "self" && !v1.seen, "前の記録（v1）の点・打ちかたが、そのままのこっている");
     const full = { ...R.emptySave(), stamps: R.STAMPS.map((s) => s.id), bat: "gold", swing: "full" };
+    // 「NEW」：とどいていて、まだ見ていないバットだけ。見たら消えて、書いて読んでものこる。まえの記録では、前からある8本は見たことにする
+    ok(R.freshBats(full).length === B.BATS.length - 1 && R.freshBats(R.seeBats(full)).length === 0 && R.freshBats(R.parseSave(R.stringifySave(R.seeBats(full)))).length === 0 && R.freshBats(R.emptySave()).length === 0, "まだ見ていないバット");
+    const before = JSON.parse(R.stringifySave(full));
+    delete before.seenBats;
+    ok(R.freshBats(R.parseSave(JSON.stringify(before))).map((b) => b.id).join() === "bamboo,ehomaki,hagoita,harisen,sanma,rocket,spring,galaxy", "まえの記録で「NEW」がつくバット");
+    ok(R.freshBats(R.parseSave('{"v":2,"stamps":["f-first"],"seenBats":["gold","なぞ",3,"wood"]}')).map((b) => b.id).join() === "bamboo", "こわれた「見たバット」");
     ok(R.parseSave(R.stringifySave(full)).swing === "full" && R.parseSave(R.stringifySave(full)).bat === "gold" && B.BATS.every((b) => R.hasBat(full, b)), "スタンプをぜんぶ集めても、バットがひらかない");
     // なくなった打席（さくら打席）のメダルは、持っている人だけのもの。へらさず、数にも入れる。打席の記録は、のこっていてもこわれない
     const sakura = R.parseSave('{"v":2,"cages":{"cmix":{"score":60000,"homers":9,"far":131,"plays":4},"c70":{"score":12000,"homers":2,"far":120,"plays":1}},"stamps":["m-cmix-2","f-first","m-cmix-1"],"bat":"metal","cage":"cmix"}');
@@ -466,8 +498,10 @@ function verify() {
 
     // 20球を、ぜんぶ「いちばん高い的・ジャスト・ホームラン」で打っても、受けとる点の上限をこえない（こえると、ほんとうの記録が送れない）
     const top = Math.max(...C.TARGETS.map((t) => t.points));
-    for (const c of G.CAGES) for (let seed = 1; seed <= 200; seed += 1) {
-      const total = G.cagePitches(c, seed, C.GAME_BALLS).reduce((sum, p, i) => sum + (91 * S.POINTS.meter + (150 - 91) * S.POINTS.over + 2 * top + S.POINTS.homer + S.POINTS.just) * S.streakRate(i + 1) * (p.gold ? 2 : 1) + (i % 3 === 2 ? S.POINTS.wide : 0), 0);
+    // その打席のいちばん速い球を、いちばん飛ぶバットのしんで打った飛距離（追い風のぶんを 12m 足す）
+    const longest = (v) => 12 + Math.max(...B.BATS.flatMap((b) => W.SWINGS.map((style) => swing({ kind: "straight", speed: v, x: 0, y: 0.8, gold: false }, 0, { mode: "self", bat: b, style, aim: { x: 0, y: 0.8 - C.BEST_DY } }).flight.carry)));
+    for (const c of G.CAGES) for (let seed = 1, far = longest(Math.max(...G.cagePitches(c, 1, 400).map((p) => p.speed))); seed <= 200; seed += 1) {
+      const total = G.cagePitches(c, seed, C.GAME_BALLS).reduce((sum, p, i) => sum + (91 * S.POINTS.meter + (far - 91) * S.POINTS.over + 2 * top + S.POINTS.homer + S.POINTS.just) * S.streakRate(i + 1) * (p.gold ? 2 : 1) + (i % 3 === 2 ? S.POINTS.wide : 0), 0);
       if (seed === 1 || total > Y.MAX_POINTS) ok(total <= Y.MAX_POINTS, `${c.name}：出せるかもしれない点 ${Math.round(total)} が、上限をこえる`);
     }
 
@@ -493,8 +527,9 @@ function verify() {
     ok(Y.boardMedal("c90", G.cageOf("c90").medals[3]) === 4 && Y.boardMedal("derby", G.DERBY_MEDALS[0]) === 1 && Y.boardMedal("daily", 90000) === 0, "くらべるときのメダル");
 
     // データベースの決まり（板の名前・上限）が、アプリと同じか
+    const boards = readFileSync(new URL("../supabase/migrations/20261227090000_batting_scores_160.sql", import.meta.url), "utf8");
     const sql = readFileSync(new URL("../supabase/migrations/20261226140000_batting_scores.sql", import.meta.url), "utf8");
-    ok(sql.includes(`board in (${[...G.CAGES.map((c) => c.id), "derby"].map((id) => `'${id}'`).join(", ")})`) && Y.BOARDS.length === G.CAGES.length + 2, "データベースの、板の名前がちがう");
+    ok(boards.includes(`board in (${[...G.CAGES.map((c) => c.id), "derby"].map((id) => `'${id}'`).join(", ")})`) && Y.BOARDS.length === G.CAGES.length + 2, "データベースの、板の名前がちがう");
     ok(sql.includes(`then score <= ${Y.MAX_DERBY} else score <= ${Y.MAX_POINTS} and`) && sql.includes(`then ${Y.MAX_DERBY} else ${C.GAME_BALLS} end`), "データベースの、点の上限がちがう");
   });
 
@@ -593,6 +628,30 @@ if (cmd === "verify") {
       return `${style.name} ${String(Math.round(mean(games.map((g) => R.sumPoints(g))))).padStart(6)}点 HR${rate("homer").padStart(4)} 空振り${rate("miss").padStart(4)}`;
     });
     console.log(`${cage.label.padEnd(4)} ${name.padEnd(4, "　")} ${cells.join(" ｜ ")}`);
+  }
+} else if (cmd === "bats") {
+  // バットごとの、腕前ごとの平均点・ホームラン・空振りと、いちばんいい当たりの飛距離。どれか1本だけがいつも得、にならないように
+  const people = Number(args[0]) || 60;
+  const mode = args[1] === "auto" ? "auto" : "self";
+  const style = W.swingOf(mode === "auto" ? "normal" : args[1] || "normal");
+  const cages = args.length > 2 ? args.slice(2) : ["c70", "c110", "c150"];
+  const farthest = (b, speed) => {
+    let far = 0;
+    for (let up = 0; up <= 0.05; up += 0.002) far = Math.max(far, swing({ kind: "straight", speed, x: 0, y: 0.8, gold: false }, 0, { mode, bat: b, style, aim: { x: 0, y: 0.8 - up } })?.flight.carry ?? 0);
+    return far.toFixed(0);
+  };
+  for (const id of cages) {
+    const cage = G.cageOf(id);
+    console.log(`\n${cage.label}・${mode === "auto" ? "かんたん" : style.name}（平均点・ホームラン・空振り）\n${"".padEnd(8, "　")}\t${Object.keys(SKILLS).join("\t\t")}\t\tいちばんいい当たり`);
+    for (const b of B.BATS) {
+      const cells = Object.entries(SKILLS).map(([name, skill]) => {
+        const rng = G.createRng(G.hashText(cage.id + name));
+        const games = Array.from({ length: people }, (_, i) => playGame(cage, G.cagePitches(cage, i * 7919 + 1, C.GAME_BALLS), skill, rng, { mode, style, bat: b }));
+        const rate = (kind) => mean(games.map((g) => g.filter((r) => r.kind === kind).length)).toFixed(1);
+        return `${Math.round(mean(games.map((g) => R.sumPoints(g))))} ${rate("homer")} ${rate("miss")}`;
+      });
+      console.log(`${b.name.padEnd(8, "　")}\t${cells.join("\t")}\t${farthest(b, Number(cage.id.slice(1)) || 110)}m`);
+    }
   }
 } else if (cmd === "targets") {
   // ほんとうのスイング（かんたん）だけで、的に当たるか。ずれと球の高さをぜんぶためす

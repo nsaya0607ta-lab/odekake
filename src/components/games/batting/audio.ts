@@ -45,6 +45,7 @@ const SONGS: Record<ThemeId, Song> = {
   matsuri: { root: 57, beat: 0.235, lead: "flute", drums: "festival", swing: 0.22 },
   yuki: { root: 65, beat: 0.34, lead: "bell", drums: "none", swing: 0 },
   hoshi: { root: 59, beat: 0.28, lead: "bell", drums: "soft", swing: 0.08 },
+  aurora: { root: 62, beat: 0.25, lead: "bell", drums: "soft", swing: 0.06 },
   momiji: { root: 64, beat: 0.255, lead: "flute", drums: "soft", swing: 0.2 },
 };
 
@@ -61,6 +62,14 @@ const RINGS: Record<BatSpec["sound"], { pitch: number; ring: number; long: numbe
   bread: { pitch: 1900, ring: 0.34, long: 0.7 },
   daikon: { pitch: 1740, ring: 0.34, long: 0.7 },
   negi: { pitch: 2460, ring: 0.4, long: 0.8 },
+  bamboo: { pitch: 2210, ring: 0.7, long: 1.2 },
+  roll: { pitch: 1680, ring: 0.26, long: 0.6 },
+  board: { pitch: 2380, ring: 0.6, long: 1 },
+  paper: { pitch: 2040, ring: 0.26, long: 0.5 },
+  ice: { pitch: 2840, ring: 0.72, long: 1.3 },
+  rocket: { pitch: 1720, ring: 0.95, long: 1.9 },
+  spring: { pitch: 2120, ring: 0.55, long: 1.3 },
+  star: { pitch: 2640, ring: 0.8, long: 2.2 },
 };
 /** 「ーン」とのこる音：高さ（倍）・大きさ・長さ（倍）。1.5倍・2.5倍は、きれいにひびき合う高さ */
 const KEEN = [[1, 1, 1], [1.5, 0.6, 0.8], [2.5, 0.3, 0.45]] as const;
@@ -505,6 +514,28 @@ export class BattingAudio {
     } else if (sound === "negi") {
       this.puff(2400, 1200, 0.07, 0.55 * v, { q: 0.7, echo: wet });
       this.tone(520, 1150, 0.09, 0.26 * v, { echo: wet });
+    } else if (sound === "bamboo") {
+      this.ring([[940, 1, 0.13], [1570, 0.8, 0.1], [2420, 0.4, 0.06]], 0.32 * v, wet * 0.7);
+    } else if (sound === "roll") {
+      this.tone(190, 84, 0.18, 0.62 * v, { echo: wet * 0.5 });
+      this.puff(620, 240, 0.14, 0.46 * v, { q: 0.8 });
+    } else if (sound === "board") {
+      this.ring([[1460, 1, 0.17], [2340, 0.55, 0.11]], 0.34 * v, wet * 0.8);
+    } else if (sound === "paper") {
+      this.puff(3300, 1500, 0.05, 0.8 * v, { q: 0.6, echo: wet });
+      this.puff(1900, 800, 0.12, 0.4 * v, { q: 0.8, delay: 0.012, echo: wet });
+    } else if (sound === "ice") {
+      this.ring([[3140, 1, 0.24], [4710, 0.5, 0.15]], 0.18 * v, wet);
+      for (let i = 0; i < 4; i += 1) this.tone(3600 + i * 520, 3500 + i * 520, 0.09, 0.05 * v * clear, { delay: 0.06 + i * 0.035, echo: 0.4 });
+    } else if (sound === "rocket") {
+      // ドカーン、のあとに、シューッと飛んでいく
+      this.tone(110, 30, 0.5, 0.5 * v);
+      this.puff(820, 150, 0.42, 0.5 * v, { q: 0.5, type: "lowpass", echo: wet * 0.5 });
+      if (clear > 0.3) this.puff(520, 3400, 0.7, 0.2 * v * clear, { q: 1.1, delay: 0.09, attack: 0.16, echo: 0.3 });
+    } else if (sound === "spring") {
+      for (let i = 0; i < 5; i += 1) this.tone(i % 2 ? 430 - i * 28 : 210, i % 2 ? 210 : 400 - i * 28, 0.085, (0.3 - i * 0.045) * v, { type: "triangle", delay: 0.012 + i * 0.075, echo: wet * 0.6 });
+    } else if (sound === "star") {
+      for (let i = 0; i < 6; i += 1) this.tone(mtof(93 - [0, 2, 5, 7, 9, 12][i]!), mtof(93 - [0, 2, 5, 7, 9, 12][i]!), 0.8, 0.05 * v * clear, { delay: 0.04 + i * 0.05, echo: 0.55 });
     } else if (sound === "wood") {
       this.ring([[792, 1, 0.09], [1310, 0.7, 0.07]], 0.3 * v, wet * 0.6);
     }
@@ -531,6 +562,12 @@ export class BattingAudio {
     this.tone(150, 80, 0.14, 0.34, { echo: 0.3 });
     this.ring([[372, 0.8, 0.3], [618, 0.6, 0.24], [1010, 0.35, 0.16]], 0.16, 0.4);
     for (let i = 0; i < 5; i += 1) this.puff(1900, 1300, 0.03, 0.09 / (i + 1), { delay: 0.05 + i * 0.045, q: 3 });
+  }
+
+  /** 落ちたところに、飛距離のふだが立つ */
+  landed(homer: boolean): void {
+    this.tone(homer ? 150 : 180, 62, 0.16, homer ? 0.4 : 0.2);
+    for (const [i, m] of (homer ? [79, 84, 91] : [76, 83]).entries()) this.tone(mtof(m), mtof(m), 0.24, homer ? 0.12 : 0.07, { type: "triangle", delay: 0.05 + i * 0.06, echo: 0.2 });
   }
 
   caught(): void {
@@ -893,6 +930,10 @@ export class BattingAudio {
       for (let i = 0; i < 9; i += 1) this.tone(base * 0.97, base, 0.05, 0.03 * Math.sin(((i + 2) / 11) * Math.PI), { delay: i * 0.066, dest });
       for (let i = 0; i < 12; i += 1) this.tone(base * 1.02, base * 1.025, 0.03, 0.024 * (1 - i / 14), { delay: 0.64 + i * 0.026, dest });
       return 2.6 + r() * 3;
+    }
+    if (this.song === "aurora") {
+      // 北の空の、氷がふれあうような音
+      for (let i = 0; i < 4; i += 1) this.tone(2350 * [1, 1.25, 1.5, 1.875, 2][Math.floor(r() * 5)]!, 2350, 0.9, 0.012, { delay: i * (0.3 + r() * 0.5), dest, echo: 0.4 });
     }
     // 雪の夜の、風
     this.puff(330, 520, 4.4, 0.075, { attack: 2, q: 1.8, dest });

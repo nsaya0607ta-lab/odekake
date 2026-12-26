@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { BATS } from "@/lib/games/batting/bats";
 import type { BatId } from "@/lib/games/batting/types";
-import { batGeometry, batMaterial } from "./bat-view";
+import { batGeometry, batMaterial } from "./bat-shapes";
 
 export function drawBats(size = 132): Map<BatId, string> {
   const out = new Map<BatId, string>();

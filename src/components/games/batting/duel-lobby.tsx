@@ -8,7 +8,7 @@ import { GAME_STAMPS, type GameSave } from "@/lib/games/batting/pitching/game-re
 import { PITCHER_STAMPS, knownKinds, shownPitcherMedal, type PitcherSave } from "@/lib/games/batting/pitching/record";
 import { TEAMS, teamOf, type TeamId } from "@/lib/games/batting/pitching/teams";
 import { formOf, THROWS } from "@/lib/games/batting/pitching/throwing";
-import type { SaveData } from "@/lib/games/batting/progress";
+import { freshBats, type SaveData } from "@/lib/games/batting/progress";
 import type { BatId } from "@/lib/games/batting/types";
 import styles from "./batting.module.css";
 import own from "./duel.module.css";
@@ -72,6 +72,7 @@ export function DuelLobby({ kind, save, ready, faces, pictures, sky, resume, onT
   const team = teamOf(pitcher.team);
   const { ace } = team;
   const bat = batOf(save.bat);
+  const fresh = freshBats(save).length > 0;
   const isGame = kind === "game";
   useEffect(() => {
     const box = row.current;
@@ -128,7 +129,8 @@ export function DuelLobby({ kind, save, ready, faces, pictures, sky, resume, onT
 
       <div className={styles.shelf}>
         {isGame ? (
-          <button type="button" onClick={() => onSheet("bats")}>
+          <button type="button" onClick={() => onSheet("bats")} data-new={fresh || undefined}>
+            {fresh ? <i>NEW</i> : null}
             <span className={styles.shelfBat}><BatPicture id={bat.id} pictures={pictures} /></span>
             <span>
               <small>バット</small>

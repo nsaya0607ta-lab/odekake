@@ -5,7 +5,7 @@
  *   node scripts/pitching.mjs verify             … 決まりごとを確かめる（数字を変えたら必ず）
  *   node scripts/pitching.mjs bots [試合数(150)] [腕前] … 3つの腕前のボットに投げさせて、失点・三振・ヒットなどの平均を出す
  *   node scripts/pitching.mjs tricks [試合数(150)] … 同じ球ばかり投げるなどの、ずるい投げかたの強さ
- *   node scripts/pitching.mjs games [試合数(80)] [回(3)] … CPU との試合（表は投げる・裏は打つ）。勝率・得点・失点・ホームランなど
+ *   node scripts/pitching.mjs games [試合数(80)] [回(3)] [腕前|all] [バットのid] … CPU との試合（表は投げる・裏は打つ）。勝率・得点・失点・ホームランなど
  *   node scripts/pitching.mjs forms [試合数(150)] … 投げかた3つ（オーバー・サイド・アンダー）の強さ
  *   node scripts/pitching.mjs show [チーム] [種] … 1試合の、1球ごとの記録を読む
  */
@@ -138,11 +138,11 @@ function hitter(pitch, m, k, r, last) {
   return { err, aim: { x: at.x * (1 - pull) + gauss(r) * late * 1.3, y: at.y + (0.77 - at.y) * pull - C.BEST_DY * k.low + gauss(r) * late }, swing: style };
 }
 
-/** 1試合。name は腕前（投げるのも打つのも同じ腕前） */
-export function playGame(foe, seed, name, innings = 3, onTurn, form = "over") {
+/** 1試合。name は腕前（投げるのも打つのも同じ腕前）。batId を入れると、そのバットを使う */
+export function playGame(foe, seed, name, innings = 3, onTurn, form = "over", batId = BATS[name].bat) {
   const r = createRng(seed * 6151 + 29);
   const bot = BOTS[name];
-  const bat = BATS[name];
+  const bat = { ...BATS[name], bat: batId };
   const ace = A.teamOf(foe).ace;
   let g = G.newGame({ foe, seed, innings, hand: "right", form, kinds: ALL.slice(0, bot.kinds) });
   const log = { v: L.LOG_VERSION, setup: { foe, seed, innings, hand: "right", form, kinds: ALL.slice(0, bot.kinds) }, bats: { mode: "self", hand: "right", bat: bat.bat }, moves: [] };
@@ -516,7 +516,7 @@ else if (cmd === "bots" || cmd === "tricks") {
   const innings = Number(args[1]) || 3;
   console.log("相手\t腕前\t勝ち\t引分\t負け\t得点\t失点\t安打\tHR\t三振\t四球\t打率\t球速\tボール\t空振り\tファウル\t球数(投)\t球数(打)\t延長\tｻﾖﾅﾗ\tｺｰﾙﾄﾞ\t分");
   for (const team of A.TEAMS) for (const name of Object.keys(BATS)) {
-    if (args[2] && args[2] !== name) continue;
+    if (args[2] && args[2] !== "all" && args[2] !== name) continue;
     const s = { w: 0, d: 0, l: 0, us: 0, foe: 0, h: 0, hr: 0, k: 0, bb: 0, ab: 0, v: 0, ball: 0, whiff: 0, foul: 0, sw: 0, top: 0, bot: 0, ex: 0, sa: 0, me: 0, sec: 0 };
     for (let i = 0; i < games; i += 1) {
       const { g } = playGame(team.id, i + 1, name, innings, (t, was) => {
@@ -529,7 +529,7 @@ else if (cmd === "bots" || cmd === "tricks") {
         if (!T.isStrike(t.pitch)) s.ball += 1;
         if (t.call === "swing") s.whiff += 1;
         if (t.call === "foul") s.foul += 1;
-      });
+      }, "over", args[3]);
       const { us, foe } = G.score(g);
       s.us += us; s.foe += foe; s.h += g.bottom.tally.hits; s.hr += g.bottom.tally.homers; s.k += g.bottom.tally.ks; s.bb += g.bottom.tally.walks;
       s[{ us: "w", foe: "l", draw: "d" }[g.end.winner]] += 1;
