@@ -255,12 +255,12 @@ export class Effects {
   }
 
   /** 地面についたときの、土や草 */
-  dust(x: number, z: number, color: string, power: number): void {
+  dust(x: number, z: number, color: string, power: number, y = 0.12): void {
     const n = Math.round(6 + power * 10);
     for (let i = 0; i < n; i += 1) {
       const a = Math.random() * Math.PI * 2;
       const s = rnd(0.8, 2.6) * (0.6 + power);
-      this.paper.add(x, 0.12, z, Math.cos(a) * s, rnd(1.4, 4.2) * (0.6 + power * 0.6), Math.sin(a) * s, color, this.time, rnd(0.35, 0.75), rnd(0.12, 0.3), 9, 1.6, 0);
+      this.paper.add(x, y, z, Math.cos(a) * s, rnd(1.4, 4.2) * (0.6 + power * 0.6), Math.sin(a) * s, color, this.time, rnd(0.35, 0.75), rnd(0.12, 0.3), 9, 1.6, 0);
     }
   }
 

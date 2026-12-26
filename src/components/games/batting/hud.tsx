@@ -4,13 +4,13 @@ import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 
 import type { BatSpec } from "@/lib/games/batting/bats";
 import { targetOf, TOUCH_RATIO, JUST_RATIO } from "@/lib/games/batting/config";
 import { PITCH_KINDS } from "@/lib/games/batting/pitch";
-import { LINER_HEIGHT, MOON_HEIGHT } from "@/lib/games/batting/progress";
+import { LINER_HEIGHT, MOON_HEIGHT, type Medal } from "@/lib/games/batting/progress";
 import { derbyOuts, formatPoints, POINTS, waysOf } from "@/lib/games/batting/score";
 import { SWINGS, type SwingId } from "@/lib/games/batting/swings";
 import type { AimMode, BallResult, Pitch, Way } from "@/lib/games/batting/types";
 import styles from "./batting.module.css";
-import type { Slip } from "./engine";
-import { Icon, Tenth } from "./ui";
+import type { ReplayInfo, Slip } from "./engine";
+import { Icon, MEDAL_NAME, MedalMark, Tenth } from "./ui";
 
 export type HudState = {
   title: string;
@@ -26,13 +26,15 @@ export type HudState = {
   /** 打った瞬間の音の文字 */
   word: { id: number; text: string; power: number } | null;
   /** 1球の結果 */
-  call: { id: number; result: BallResult; slip: Slip } | null;
+  call: { id: number; result: BallResult; slip: Slip; /** この球で、とどいたメダル */ medal: Medal } | null;
   shout: { id: number; text: string } | null;
   slip: { id: number; slip: Slip } | null;
   flying: boolean;
   /** ストライクゾーンに指をおいている（はじめての人の案内だけに使う） */
   holding: boolean;
   windText: string;
+  /** メダルの点（銅・銀・金）。日替わりにはない */
+  goals: readonly number[] | null;
 };
 
 /** 数字を、ぱらぱらっと数えあげる */
@@ -147,6 +149,23 @@ function Ways({ s }: { s: HudState }) {
   );
 }
 
+/** つぎのメダルまでの、のこり。いっぱいになったら、つぎの色へ */
+function Goal({ goals, value }: { goals: readonly number[]; value: number }) {
+  const got = goals.filter((g) => value >= g).length;
+  const from = got ? goals[got - 1]! : 0;
+  const to = goals[got];
+  const next = Math.min(3, got + 1) as Medal;
+  const k = to === undefined ? 1 : (value - from) / (to - from);
+  return (
+    <div className={styles.goal} data-level={next} data-full={to === undefined || undefined} role="img" aria-label={to === undefined ? "金メダルまで、ぜんぶとどいた" : `${MEDAL_NAME[next]}まで、あと${formatPoints(to - value)}`}>
+      <span>
+        <i key={got} style={{ width: `${Math.max(0, k) * 100}%` }} />
+      </span>
+      <MedalMark key={`m${got}`} level={next} size={17} dim />
+    </div>
+  );
+}
+
 /** 振りかたの切りかえ。もう片方の指でさわっても、振らない */
 function Swings({ value, onPick }: { value: SwingId; onPick: (id: SwingId) => void }) {
   return (
@@ -192,6 +211,7 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
               <b>{formatPoints(score)}</b>
             </>
           )}
+          {s.goals ? <Goal goals={s.goals} value={s.mode === "derby" ? homers : total} /> : null}
         </div>
         <div className={styles.speedChip} data-on={s.pitch ? true : undefined} data-gold={s.pitch?.gold || undefined}>
           {s.pitch ? (
@@ -259,6 +279,7 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
           {tip ? <p className={styles.callTip}>{tip}</p> : null}
           {good && s.mode !== "derby" ? <p className={styles.callPoints}>＋{formatPoints(last.points)}</p> : null}
           <ul className={styles.callTags}>
+            {s.call!.medal ? <li data-tag="gold">{MEDAL_NAME[s.call!.medal]}にとどいた！</li> : null}
             {last.just ? <li data-tag="just">ジャスト！</li> : null}
             {last.kind === "homer" ? <li data-tag="way">{wayText(last)}</li> : null}
             {last.wide ? <li data-tag="gold">{s.mode === "derby" ? "広角打法 はずれが1つもどる" : `広角打法 ＋${formatPoints(s.aim === "auto" ? POINTS.wide / 3 : POINTS.wide)}`}</li> : null}
@@ -288,5 +309,38 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
         {last ? `${resultTitle(last)} ${last.land && last.kind !== "foul" ? `${Math.round(last.carry)}メートル` : ""} ${tip} ${last.points ? `${last.points}点` : ""}` : ""}
       </p>
     </div>
+  );
+}
+
+/** 「きょうの1本」のあいだの画面 */
+export function ReplayView({ info, distance, onSkip }: { info: ReplayInfo; distance: RefObject<HTMLElement | null>; onSkip: () => void }) {
+  const { result: r, pitch, shot } = info;
+  return (
+    <section className={styles.replay} data-shot={shot} aria-label="きょうの1本。いちばんの打球のリプレイ">
+      <header>
+        <strong>きょうの1本</strong>
+        <small>
+          {info.index + 1}球め {pitch.speed}km/h {PITCH_KINDS[pitch.kind].name}
+        </small>
+      </header>
+      <footer>
+        {shot === 1 ? (
+          <>
+            <p className={styles.replayCarry}>
+              <b ref={distance as RefObject<HTMLElement>}>0</b>
+              <small>m</small>
+            </p>
+            <dl>
+              <div><dt>打球の速さ</dt><dd>{Math.round(r.ev)}<small>km/h</small></dd></div>
+              <div><dt>角度</dt><dd>{Math.round(r.la)}<small>度</small></dd></div>
+              <div><dt>高さ</dt><dd>{Math.round(r.apex)}<small>m</small></dd></div>
+            </dl>
+          </>
+        ) : null}
+      </footer>
+      <button type="button" onClick={onSkip} autoFocus>
+        とばす
+      </button>
+    </section>
   );
 }

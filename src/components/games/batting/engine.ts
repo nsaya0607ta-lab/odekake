@@ -8,13 +8,14 @@
 import * as THREE from "three";
 import type { BatSpec } from "@/lib/games/batting/bats";
 import type { ThemeId } from "@/lib/games/batting/cages";
-import { BEST_DY, DOG_HOME, DOG_REACT, DOG_SPEED, SWING_LEAD, targetOf, TOUCH_RATIO, ZONE } from "@/lib/games/batting/config";
+import { BEST_DY, DOG_HOME, DOG_REACT, DOG_SPEED, fenceAt, SWING_LEAD, targetOf, targetPos, TOUCH_RATIO, ZONE } from "@/lib/games/batting/config";
 import { bestTiming, fairWindow, gapOf, meet, reachY } from "@/lib/games/batting/contact";
 import { fly, flightAt } from "@/lib/games/batting/flight";
 import { PITCH_KINDS, pitchAt, pitchTime } from "@/lib/games/batting/pitch";
 import { derbyOuts, NEW_RUN, scoreHit, scoreMiss, type Run } from "@/lib/games/batting/score";
 import { SWINGS, swingOf, type SwingId } from "@/lib/games/batting/swings";
 import type { AimMode, BallResult, Contact, Flight, Hand, Pitch, TargetId } from "@/lib/games/batting/types";
+import { Arc } from "./arc";
 import type { BattingAudio } from "./audio";
 import { Ball } from "./ball";
 import { BatGhost, BatView } from "./bat-view";
@@ -22,7 +23,7 @@ import { Effects } from "./fx";
 import { DOG_POSES, type DogPictures, type DogPose } from "./poses";
 import { dogTexture, spotTexture } from "./textures";
 import { blendTheme, makeTheme, type Theme } from "./themes";
-import { World } from "./world";
+import { World, type Top } from "./world";
 
 export type Plan = {
   mode: "cage" | "derby" | "daily";
@@ -48,6 +49,13 @@ export type Plan = {
 /** ずれの説明（ひとこと用）。n はタイミングのずれ、best はこのコースでいちばん飛ぶタイミング（どちらもファウルまでの何倍か）。under・over は、バットが球の下・上を通った（level は、まんなかに近くて、上がりきらない）。tip・grip は、先っぽ・根もと */
 export type Slip = { n: number; best: number; why: "early" | "late" | "under" | "over" | "level" | "tip" | "grip" | null };
 
+/** 「きょうの1本」のために、とっておく1球 */
+type Take = { index: number; pitch: Pitch; contact: Contact; flight: Flight; result: BallResult; splash: Splash | null; /** 当たったのは、はなれてから何秒か */ at: number; err: number; /** 当たったときの、お店の時計 */ clock: number; bat: { x: number; y: number; z: number } };
+type Splash = { t: number; x: number; y: number; z: number; vx: number; vz: number; kind: Top["kind"] };
+
+/** リプレイの画面に出すこと。shot は 0 が打席のそば、1 が球場ぜんたい */
+export type ReplayInfo = { index: number; pitch: Pitch; result: BallResult; shot: 0 | 1 };
+
 export type EngineEvents = {
   onIntro: () => void;
   onReady: (i: number, pitch: Pitch) => void;
@@ -64,7 +72,12 @@ export type EngineEvents = {
   onResult: (r: BallResult, slip: Slip, all: readonly BallResult[]) => void;
   /** つぎの球へ（まえの球の表示を消す） */
   onClear: () => void;
+  /** ぜんぶの球がおわった（このあと「きょうの1本」を見せる） */
   onDone: (all: BallResult[]) => void;
+  /** リプレイの場面が変わった。null はおわり */
+  onReplay: (info: ReplayInfo | null) => void;
+  /** 見せるものが、ぜんぶおわった。again は、リプレイをもう一度見られるか */
+  onEnd: (again: boolean) => void;
   onLost: () => void;
 };
 
@@ -85,6 +98,8 @@ const AIM_HOME = { x: 0, y: 0.77 };
 const liftOf = (h: number) => Math.min(42, h * 0.06);
 /** ふれた所へバットが来るはんい（m）。これより外にふれたら、すべらせたぶんだけ動く */
 const NEAR = { x: 0.62, low: -0.1, high: 1.6 };
+/** カメラがとびこえるもの：[x, z, 高さ, この近さまでは高く, この遠さからは気にしない] */
+const TALL = [[-15.5, -60.5, 19.5, 8, 24], [17, -60, 21.5, 8, 24], [0.6, -18.2, 4.6, 2.4, 9]] as const;
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const smooth = (k: number) => k * k * (3 - 2 * k);
@@ -163,8 +178,30 @@ export class BattingEngine {
   private rush = false;
   /** この打球を、カメラが追いかけるか */
   private follow = false;
-  private view: "front" | "above" | "side" = "front";
+  /** 追いかけるカメラが止まるとき（秒）と、飛んでいく向き */
+  private stopAt = 0;
+  /** 止まるときの高さ */
+  private stopY = 6;
+  private toX = 0;
+  private toZ = -1;
+  /** 柵をこえた球が、客席・屋根・木・地面に着くところ */
+  private splash: Splash | null = null;
+  private splashed = false;
+  /** 球を大きく見せる度合い（追いかけているあいだは、近くても大きく） */
+  private big = 0;
   private signal = "";
+  /** きょうの1本 */
+  private best: Take | null = null;
+  private batAt = { x: 0, y: 0, z: 0 };
+  private hitClock = 0;
+  /** リプレイ中。shot は場面、t は場面がはじまってからの秒（じっさいの時間） */
+  private replay: { shot: 0 | 1; t: number; started: boolean } | null = null;
+  private arc = new Arc();
+  /** リプレイで追いかけるのは、打ってから何秒まで・どこまでか */
+  private replayEnd = 1;
+  private endPos = V();
+  /** おわりの画面を、もう知らせたか */
+  private closed = false;
 
   private aim = { ...AIM_HOME };
   /** 振った瞬間のバットの場所 */
@@ -227,7 +264,7 @@ export class BattingEngine {
     this.dogShadow = this.world.blob(DOG_HOME.x, DOG_HOME.z, 2.2, 1.1, 0.6);
     this.shadow = this.world.blob(0, 0, 0.4, 0.4, 0.55);
     this.shadow.visible = false;
-    scene.add(this.dog, this.dogShadow, this.shadow, this.ball.mesh, this.bat.root, this.fx.group);
+    scene.add(this.dog, this.dogShadow, this.shadow, this.ball.mesh, this.bat.root, this.fx.group, this.arc.group);
     this.buildGuide();
     this.theme = makeTheme(theme);
     this.world.applyTheme(this.theme);
@@ -295,7 +332,9 @@ export class BattingEngine {
   lobby(): void {
     if (!this.ready) return;
     this.plan = null;
+    this.best = null;
     this.paused = false;
+    this.leaveReplay();
     this.go("lobby");
     this.pitch = null;
     this.flight = null;
@@ -314,7 +353,9 @@ export class BattingEngine {
   start(plan: Plan): void {
     if (!this.ready) return;
     this.plan = plan;
+    this.best = null;
     this.paused = false;
+    this.leaveReplay();
     this.index = 0;
     this.homers = 0;
     this.outs = 0;
@@ -335,6 +376,7 @@ export class BattingEngine {
     this.ghostK = 0;
     this.world.setPlate(plan.plate);
     this.world.fresh();
+    this.world.crowd.quiet();
     this.world.refill(this.now);
     this.world.arm.rotation.x = ARM_REST;
     this.placeDog(DOG_HOME.x, DOG_HOME.z);
@@ -410,6 +452,10 @@ export class BattingEngine {
   /** 指がふれた：「ねらって打つ」ならバットの形を出し、「かんたん」ならその場で振る */
   pointerDown(id: number, x: number, y: number, stamp: number, mouse: boolean): void {
     if (this.paused || !this.plan) return;
+    if (this.replay) {
+      this.skipReplay();
+      return;
+    }
     const over = this.phase === "follow" || this.phase === "after";
     if (over && (this.ft > 0.5 || !this.flight)) this.rush = true;
     if (this.plan.aim === "auto" || this.drag) {
@@ -475,7 +521,8 @@ export class BattingEngine {
     if (code === "Space" || code === "Enter") {
       if (down && !this.keys.has(code)) {
         this.keys.add(code);
-        if (this.phase === "follow" || this.phase === "after") this.rush = true;
+        if (this.replay) this.skipReplay();
+        else if (this.phase === "follow" || this.phase === "after") this.rush = true;
         else this.swingAt(stamp);
       } else if (!down) this.keys.delete(code);
       return true;
@@ -528,6 +575,7 @@ export class BattingEngine {
     at.z = clamp(at.z, -0.75, 0.45);
     const lead = Math.max(0.018, this.contactAt - this.pt);
     const self = plan.aim === "self";
+    this.batAt = { x: self ? this.aim.x : at.x, y: self ? this.aim.y : at.y - (contact?.dy ?? 0), z: at.z };
     if (contact) {
       this.contact = contact;
       this.flight = fly(contact.launch, at, { wind: plan.wind, clock: this.now + lead });
@@ -546,7 +594,8 @@ export class BattingEngine {
   /** いちばん大きな理由を1つだけ */
   private whyOf(n: number, best: number, c: Contact | null): Slip["why"] {
     const plan = this.plan!;
-    if (Math.abs(n) > TOUCH_RATIO) return n < 0 ? "early" : "late";
+    // 空振りするほど、またはファウルになるほど、ずれていた
+    if (Math.abs(n) > TOUCH_RATIO || (c && Math.abs(n) > 1)) return n < 0 ? "early" : "late";
     // 当たったときは、このコースでいちばん飛ぶタイミングから、どれだけずれたかで言う
     const off = n - best;
     const time = off < 0 ? "early" : "late";
@@ -577,11 +626,14 @@ export class BattingEngine {
     events.onClear();
     if (over) {
       this.go("done");
+      this.closed = false;
       this.setPose("cheer");
       this.cut();
       this.placeDog(DOG_HOME.x, DOG_HOME.z);
       this.ball.mesh.visible = this.shadow.visible = false;
       this.drawBoard("おつかれさま！");
+      this.world.crowd.cheer(0.7, 5);
+      this.world.crowd.wave();
       events.onDone(this.results);
       return;
     }
@@ -633,7 +685,14 @@ export class BattingEngine {
     const { events, audio } = this.opts;
     this.since += dt;
     const { phase, since } = this;
-    if (phase === "intro") {
+    if (this.replay) {
+      this.stepReplay(dt);
+    } else if (phase === "done") {
+      if (!this.closed && since >= 0.95) {
+        if (this.best && !this.opts.calm) this.startReplay();
+        else this.close();
+      }
+    } else if (phase === "intro") {
       this.setPose(since < 0.7 ? "wave" : since < 1.25 ? "bark" : "stand");
       if (since - dt < 0.75 && since >= 0.75) audio.bark(0, 0.96);
       if (since >= (this.opts.calm ? 1 : 1.9)) this.nextBall();
@@ -643,6 +702,10 @@ export class BattingEngine {
         this.pt = -WINDUP;
         this.swung = false;
         audio.windup(WINDUP);
+        if (this.pinch) {
+          audio.clap();
+          this.world.crowd.cheer(0.45, WINDUP);
+        }
       }
     } else if (phase === "windup") {
       this.pt += dt;
@@ -697,16 +760,16 @@ export class BattingEngine {
     const plan = this.plan!;
     const { result } = this.pending!;
     this.go("freeze");
+    this.hitClock = this.now;
     const power = c.just ? 1 : c.quality * 0.75;
     this.freeze = calm ? 0.05 : 0.05 + power * 0.1;
     this.shake = calm ? 0 : power * (result.kind === "homer" ? 1 : 0.7);
     this.follow = !calm && f.fair && f.carry > 24;
-    this.view = this.viewOf(f);
-    this.seeThrough(this.follow && this.view !== "front");
-    this.ball.setAxis(1, 0, 0);
-    this.fx.impact(this.p.set(f.xs[0]!, f.ys[0]!, f.zs[0]!), power, plan.bat.trail[0]);
-    const gold = this.pitch!.gold;
-    this.fx.setTail(gold ? "#fff0a8" : plan.bat.trail[0], gold ? "#ffae2e" : plan.bat.trail[1], result.kind === "foul" ? 0.4 : 0.62 + power * 0.3);
+    this.splash = f.homer ? this.splashOf(f) : null;
+    this.splashed = false;
+    this.planChase(f);
+    this.seeThrough(this.follow && this.hidden(f));
+    this.flash(power, result.kind === "foul");
     audio.hit(plan.bat.sound, c.quality, c.just);
     try {
       navigator.vibrate?.(c.just ? [22, 14, 34] : Math.round(8 + power * 18));
@@ -716,11 +779,11 @@ export class BattingEngine {
     // 結果をいつ出すか
     const over = f.events.find((e) => e.type === "over");
     const lastHit = Math.max(0, ...f.events.filter((e) => e.type === "target").map((e) => e.t));
-    const bounce = f.events.find((e) => e.type === "bounce" && e.t > (over?.t ?? 0));
     if (f.homer) {
-      this.resultAt = Math.max(over!.t + 0.7, lastHit ? lastHit + 0.3 : 0);
-      this.endAt = Math.max(this.resultAt, Math.min(bounce ? bounce.t : f.time, over!.t + 2.2, f.time));
-      this.hold = 1.35;
+      const down = this.splash!.t;
+      this.resultAt = Math.max(over!.t + 0.45, Math.min(down + 0.08, over!.t + 1.5), lastHit ? lastHit + 0.3 : 0);
+      this.endAt = Math.max(this.resultAt, Math.min(down + 0.5, over!.t + 2.4));
+      this.hold = 1.45;
     } else if (!f.fair) {
       this.resultAt = 0.55;
       this.endAt = Math.min(f.time, 1.1);
@@ -731,6 +794,22 @@ export class BattingEngine {
       this.hold = f.caught ? 1.25 : 0.55;
     }
     events.onHit(c, this.slip);
+  }
+
+  /** 当たった瞬間の光と、打球のしっぽ */
+  private flash(power: number, foul: boolean): void {
+    const f = this.flight!;
+    const [near, tip] = this.plan!.bat.trail;
+    const gold = this.pitch!.gold;
+    this.ball.setAxis(1, 0, 0);
+    this.fx.impact(this.p.set(f.xs[0]!, f.ys[0]!, f.zs[0]!), power, near);
+    this.fx.setTail(gold ? "#fff0a8" : near, gold ? "#ffae2e" : tip, foul ? 0.4 : 0.62 + power * 0.3);
+  }
+
+  /** ここ一番の球か（さいごの1球・ダービーであとがない・金のボール） */
+  private get pinch(): boolean {
+    const p = this.plan!;
+    return !!this.pitch?.gold || (p.count === null ? p.outs - this.outs === 1 : this.index === p.count - 1);
   }
 
   /** 打球を見せる速さ。長い打球はすこし早め、ホームランは出だしと柵ごえをゆっくり */
@@ -745,13 +824,34 @@ export class BattingEngine {
   }
 
   private playFlight(dt: number): void {
-    const { audio, events } = this.opts;
+    const { events } = this.opts;
     const f = this.flight!;
     this.ft += dt;
+    this.playEvents(true);
+    if (!this.told) events.onDistance(this.shownCarry(f));
+    if (this.ft >= this.resultAt && !this.told) this.tell();
+    if (this.ft >= this.endAt && this.told) this.go("after");
+  }
+
+  /** いま、どこまで飛んだか */
+  private shownCarry(f: Flight): number {
+    return this.ft >= f.land.t && !f.homer ? f.carry : Math.min(f.carry, Math.hypot(...this.flat(f, this.ft)));
+  }
+
+  /** ここまでに起きたこと（はずむ・的に当たる・柵をこえる…）を、音と絵にする。リプレイでは、live を false に */
+  private playEvents(live: boolean): void {
+    const { audio, events } = this.opts;
+    const f = this.flight!;
+    const down = this.splash;
+    if (down && !this.splashed && this.ft >= down.t) {
+      this.splashed = true;
+      this.land(down);
+    }
     while (this.eventAt < f.events.length && f.events[this.eventAt]!.t <= this.ft) {
       const e = f.events[this.eventAt]!;
       this.eventAt += 1;
       const far = Math.hypot(e.x, e.z);
+      if (down && e.t > down.t) continue;
       if (e.type === "bounce") {
         audio.bounce(e.speed * clamp(1.25 - far / 130, 0.3, 1));
         this.fx.dust(e.x, e.z, `#${(far > 86 || far < 29 ? this.theme.dirt : this.theme.grassB).getHexString()}`, clamp(e.speed / 30, 0.2, 1));
@@ -766,25 +866,217 @@ export class BattingEngine {
         this.fx.confetti(e.x, e.y, e.z, near ? 40 : 90, near ? 5 : 16, near ? 0.16 : 0.95);
         this.fx.sparkle(e.x, e.y, e.z, near ? 24 : 60, near ? 6 : 20, "#ffd257", near ? 0.2 : 1.4);
         audio.cheer(0.5, 1.3);
+        this.world.crowd.cheer(0.8, 2);
         if (id === "machine") this.setPose("wonder");
-        events.onTarget(id);
+        if (live) events.onTarget(id);
       } else if (e.type === "over") {
         this.homerun(e.x, e.z);
-        events.onOver();
+        if (live) {
+          this.seeThrough(this.follow);
+          events.onOver();
+        }
       } else {
         audio.caught();
         audio.cheer(0.35, 1.1);
+        this.world.crowd.cheer(0.6, 1.4);
         this.fx.sparkle(e.x, 1.4, e.z, 26, 3.6, "#ffe08a", 0.3);
       }
     }
-    if (!this.told) events.onDistance(this.ft >= f.land.t && !f.homer ? f.carry : Math.min(f.carry, Math.hypot(...this.flat(f, this.ft))));
-    if (this.ft >= this.resultAt && !this.told) this.tell();
-    if (this.ft >= this.endAt && this.told) this.go("after");
+  }
+
+  /* ---------- きょうの1本 ---------- */
+
+  /** いちばんいい打球を、とっておく */
+  private keep(result: BallResult): void {
+    const { pitch, contact, flight } = this;
+    if (!pitch || !contact || !flight || result.kind === "foul" || (result.kind !== "homer" && result.carry < 60)) return;
+    const rank = (r: BallResult) => (r.kind === "homer" ? 300 : 0) + r.carry + r.hits.length * 45 + (r.wide ? 30 : 0);
+    if (this.best && rank(this.best.result) >= rank(result)) return;
+    this.best = { index: this.results.length - 1, pitch, contact, flight, result, splash: this.splash, at: this.contactAt, err: this.err ?? 0, clock: this.hitClock, bat: this.batAt };
+  }
+
+  /** 「きょうの1本」をはじめる。まず、球が来るところから、打席のそばでゆっくり */
+  startReplay(): void {
+    const b = this.best;
+    if (!b || !this.plan || this.opts.calm) return;
+    this.replay = { shot: 0, t: 0, started: false };
+    this.go("pitch");
+    this.pitch = b.pitch;
+    this.contact = b.contact;
+    this.flight = b.flight;
+    this.splash = b.splash;
+    this.pending = null;
+    this.swung = true;
+    this.splashed = false;
+    this.eventAt = 0;
+    this.ft = 0;
+    this.pt = b.at - 0.3;
+    // 風船の場所などが同じになるように、時計をあのときにもどす
+    this.now = b.clock - 0.3;
+    this.world.fresh();
+    this.world.refill(this.now);
+    this.world.celebrate(this.now);
+    this.world.crowd.quiet();
+    this.world.crowd.behind.visible = true;
+    this.seeThrough(false);
+    this.follow = false;
+    this.ball.setGold(b.pitch.gold);
+    this.ball.mesh.visible = true;
+    const [ax, ay, az] = PITCH_KINDS[b.pitch.kind].spin;
+    this.ball.setAxis(-ax, ay, az);
+    this.fx.setTail(b.pitch.gold ? "#ffe07a" : "#ffffff", b.pitch.gold ? "#ff9f2e" : "#bfe2ff", 0.55);
+    this.bat.reset();
+    this.bat.tension = 1;
+    for (let i = 0; i < 40; i += 1) this.bat.update(0.02);
+    this.placeDog(DOG_HOME.x, DOG_HOME.z);
+    this.setPose("stand");
+    this.drawBoard("きょうの1本");
+    // 動かない的に当たったら、そこまで。そうでなければ、落ちるところまで
+    const hit = b.flight.events.find((e) => e.type === "target" && !targetOf(e.target!).sway && Math.hypot(e.x, e.z) > 50);
+    const end = Math.min(b.splash?.t ?? b.flight.land.t, hit?.t ?? 99);
+    this.replayEnd = end;
+    flightAt(b.flight, end, this.endPos);
+    this.arc.set((k, out) => flightAt(b.flight, k * end, out) as THREE.Vector3, b.pitch.gold ? "#ffc53a" : this.plan.bat.trail[0]);
+    this.arc.group.visible = false;
+    this.opts.audio.rewind();
+    this.tellReplay();
+  }
+
+  private tellReplay(): void {
+    const b = this.best!;
+    this.opts.events.onReplay({ index: b.index, pitch: b.pitch, result: b.result, shot: this.replay!.shot });
+  }
+
+  /** リプレイの速さ */
+  private replayRate(): number {
+    if (this.phase === "pitch") return 0.32;
+    if (this.replay!.shot === 0) return 0.24;
+    return this.phase === "after" ? 1 : clamp(this.replayEnd / 3.3, 0.95, 1.7);
+  }
+
+  private stepReplay(dt: number): void {
+    const r = this.replay!;
+    const b = this.best!;
+    const { audio, events } = this.opts;
+    const power = b.contact.just ? 1 : b.contact.quality * 0.75;
+    if (this.phase === "pitch") {
+      this.pt += dt;
+      if (!r.started && this.pt >= b.at - SWING_LEAD) {
+        r.started = true;
+        this.bat.swing(b.bat.x, b.bat.y, b.bat.z, Math.max(0.02, b.at - this.pt), b.err);
+      }
+      if (this.pt < b.at) return;
+      this.pt = b.at;
+      this.go("freeze");
+      this.freeze = 0.16;
+      this.shake = power * 0.7;
+      this.flash(power, false);
+      audio.hit(this.plan!.bat.sound, b.contact.quality, b.contact.just);
+    } else if (this.phase === "freeze") {
+      this.freeze -= dt;
+      if (this.freeze <= 0) this.go("follow");
+    } else if (this.phase === "follow") {
+      this.ft += dt;
+      if (r.shot === 0) {
+        if (this.ft < 0.2) return;
+        this.replay = { shot: 1, t: 0, started: true };
+        this.follow = true;
+        this.world.crowd.behind.visible = this.world.nets.visible = false;
+        this.arc.group.visible = true;
+        this.tellReplay();
+      }
+      this.playEvents(false);
+      const end = this.replayEnd;
+      this.arc.show(this.ft / end);
+      events.onDistance(this.shownCarry(b.flight));
+      if (this.ft >= end) {
+        events.onDistance(b.result.carry);
+        this.go("after");
+      }
+    } else {
+      this.ft += dt * 0.9;
+      if (this.since >= 1.7) this.skipReplay();
+    }
+  }
+
+  /** リプレイを、おわりにする */
+  skipReplay(): void {
+    if (!this.replay || (this.replay.shot === 0 && this.replay.t < 0.25)) return;
+    this.leaveReplay();
+    this.pitch = this.flight = null;
+    this.go("done");
+    this.camPos.copy(HOME_POS);
+    this.camLook.copy(HOME_LOOK);
+    this.fov = FOV;
+    this.placeDog(DOG_HOME.x, DOG_HOME.z);
+    this.setPose("cheer");
+    this.drawBoard("おつかれさま！");
+    this.close();
+  }
+
+  private leaveReplay(): void {
+    if (!this.replay) return;
+    this.replay = null;
+    this.splash = null;
+    this.follow = false;
+    this.world.crowd.behind.visible = false;
+    this.world.nets.visible = true;
+    this.arc.group.visible = false;
+    this.ball.mesh.visible = this.shadow.visible = false;
+    this.opts.events.onReplay(null);
+  }
+
+  private close(): void {
+    this.closed = true;
+    this.opts.events.onEnd(!!this.best && !this.opts.calm);
+  }
+
+  /** リプレイのカメラ */
+  private replayCamera(): void {
+    const r = this.replay!;
+    const wide = this.size.w > this.size.h;
+    const s = this.plan!.hand === "right" ? 1 : -1;
+    if (r.shot === 0) {
+      // 打席のななめ前。すこしずつ近づく
+      const k = smooth(clamp(r.t / 2.4, 0, 1));
+      this.camPos.set(s * (1.75 - k * 0.25), 0.95 + k * 0.1, -4.5 + k * 0.6);
+      this.camLook.set(s * -0.42, 1.12, 0.1);
+      this.fov = (wide ? 38 : 56) - k * 3;
+      return;
+    }
+    // 打席の上から、球を追って外野へ。落ちるところ（当たるところ）の手前で止まる
+    const { x, y, z } = this.endPos;
+    const go = smooth(clamp(this.ft / this.replayEnd, 0, 1));
+    const len = Math.hypot(x, z) || 1;
+    const stop = Math.max(12, Math.min(len - 27, fenceAt(Math.atan2(x, -z)) - 12)) / len;
+    this.goalPos.set(x * stop, Math.max(10, y * 0.8 + 3), z * stop);
+    this.camPos.set((x >= 0 ? -1 : 1) * (wide ? 19 : 13), 13, 17).lerp(this.goalPos, go);
+    this.camPos.y = Math.max(this.camPos.y, this.floorAt(this.camPos.x, this.camPos.z));
+    this.camLook.copy(this.ballAt(Math.min(this.ft, this.replayEnd), this.q)).lerp(this.endPos, 0.25 + 0.75 * go * go);
+    this.fov = (wide ? 46 : 62) - 14 * go - 5 * smooth(clamp((this.ft - this.replayEnd) / 1.4, 0, 1));
+  }
+
+  /** 柵をこえた球が、客席や町に落ちた */
+  private land(s: { x: number; y: number; z: number; kind: Top["kind"] }): void {
+    const { audio } = this.opts;
+    if (s.kind === "stand") {
+      this.fx.confetti(s.x, s.y + 0.6, s.z, 46, 7, 0.34);
+      this.fx.sparkle(s.x, s.y + 0.4, s.z, 26, 6, "#ffe08a", 0.7);
+      audio.caught();
+    } else if (s.kind === "tree") {
+      this.fx.dust(s.x, s.z, `#${this.theme.treeTip.getHexString()}`, 1, s.y);
+      this.fx.dust(s.x, s.z, `#${this.theme.tree.getHexString()}`, 1, s.y);
+      audio.bounce(6);
+    } else {
+      this.fx.sparkle(s.x, s.y, s.z, 16, 5, "#ffffff", 0.6);
+      if (s.kind === "roof") audio.fence();
+      else audio.bounce(8);
+    }
   }
 
   /** もう打席をはなれて、追いかけているか（当たった瞬間のバットは、見せておく） */
   private get away(): boolean {
-    return this.follow && (this.phase === "after" || (this.phase === "follow" && this.ft > 0.09));
+    return this.follow && !this.replay && (this.phase === "after" || (this.phase === "follow" && this.ft > 0.09));
   }
 
   private flat(f: Flight, t: number): [number, number] {
@@ -798,6 +1090,8 @@ export class BattingEngine {
     audio.cheer(1, 3);
     audio.fanfare();
     this.world.celebrate(this.now + 3.4);
+    this.world.crowd.cheer(1, 3.4);
+    this.world.crowd.focus(x, z, 4);
     this.setPose("cheer");
     const n = calm ? 2 : Math.min(7, 4 + Math.floor(next / 4));
     for (let i = 0; i < n; i += 1) {
@@ -815,9 +1109,12 @@ export class BattingEngine {
     this.results.push(result);
     this.index += 1;
     if (result.kind === "homer") this.homers += 1;
+    this.keep(result);
     this.outs = derbyOuts(this.results);
     const say = result.wide ? "広角打法！" : result.kind === "homer" ? "ホームラン！" : result.caught ? "ナイスキャッチ" : result.hits.length ? "大当たり！" : "";
     this.drawBoard(say);
+    if (result.wide) this.world.crowd.wave();
+    else if (result.kind === "miss" || result.kind === "take") this.world.crowd.sigh();
     if (result.kind === "miss" || result.kind === "foul") this.setPose("wonder");
     this.opts.events.onResult(result, this.slip, this.results);
   }
@@ -933,20 +1230,101 @@ export class BattingEngine {
     else this.camera.setViewOffset(w, h, 0, h * 0.265, w, h);
   }
 
-  /**
-   * 打球をどこから追うか。やぐら（太鼓）・お堂（鐘）の向こうへ飛ぶときは、屋根にかくれないように、
-   * すぐうしろに落ちるなら横へ回りこみ（side）、もっと先なら屋根より高いところから見る（above）。当てたときは正面から
-   */
-  private viewOf(f: Flight): "front" | "above" | "side" {
-    if (f.hits.includes("taiko") || f.hits.includes("bell")) return "front";
+  /** 柵をこえた球を、町や客席の高さとくらべて、はじめに着くところをさがす */
+  private splashOf(f: Flight): Splash {
+    const from = f.events.find((e) => e.type === "over")!.t + 0.05;
+    const v = { x: 0, z: 0 };
+    for (let t = from; t < f.time; t += 1 / 60) {
+      flightAt(f, t, this.q);
+      const { x, y, z } = this.q;
+      const top = this.world.topAt(x, z);
+      if (y > top.y) continue;
+      flightAt(f, Math.max(0, t - 0.05), this.p);
+      v.x = (x - this.p.x) / 0.05;
+      v.z = (z - this.p.z) / 0.05;
+      return { t, x, y: Math.max(0.05, y), z, vx: v.x, vz: v.z, kind: top.kind };
+    }
+    flightAt(f, f.time, this.q);
+    return { t: f.time, x: this.q.x, y: this.q.y, z: this.q.z, vx: 0, vz: 0, kind: "ground" };
+  }
+
+  /** 打ってから t 秒の、画面に出す球の場所（屋根や地面に落ちたら、ぽんとはねる） */
+  private ballAt(t: number, out: THREE.Vector3): THREE.Vector3 {
+    const s = this.splash;
+    if (!s || t <= s.t) return flightAt(this.flight!, Math.min(t, this.flight!.time), out) as THREE.Vector3;
+    const k = t - s.t;
+    return out.set(s.x + s.vx * 0.3 * k, s.y + 5.4 * k - 4.9 * k * k, s.z + s.vz * 0.3 * k);
+  }
+
+  /** 客席や木に落ちた球は、もう見えない */
+  private get gone(): boolean {
+    const s = this.splash;
+    return !!s && this.splashed && (s.kind === "stand" || s.kind === "tree" || this.ft > s.t + 1.05);
+  }
+
+  /** 追いかけるカメラの、止まる場所を決める。落ちるところ（当たるところ）の、すこし手前で止まって見とどける */
+  private planChase(f: Flight): void {
+    const hit = f.events.find((e) => e.type === "target" && !targetOf(e.target!).sway && e.t > 0.6);
+    const end = Math.min(this.splash?.t ?? f.land.t, hit?.t ?? 99);
+    flightAt(f, end, this.p);
+    const { x, y, z } = this.p;
+    const len = Math.hypot(x, z) || 1;
+    this.toX = x / len;
+    this.toZ = z / len;
+    // ホームランは、かならず柵の手前で止まる（客席ごしに、落ちるところを見る）
+    const wall = fenceAt(Math.atan2(x, -z));
+    const limit = f.homer ? wall - 3 : 999;
+    const room = f.homer ? 15 : 12;
+    let t = end;
+    while (t > 0 && flightAt(f, t, this.q) && (Math.hypot(this.q.x - x, this.q.y - y, this.q.z - z) < room || Math.hypot(this.q.x, this.q.z) > limit)) t -= 1 / 60;
+    this.stopAt = Math.max(0.15, t);
+    // バックスクリーンの上をこえたときは、まるい看板より高いところから
+    const above = f.homer && !hit && len > 114 && Math.abs(x / len) * 111 < 11 ? 30 : 0;
+    this.stopY = f.homer ? Math.max(8.5 + Math.max(0, len - wall) * 0.42, hit ? y * 0.75 : 0, above) : 5.5;
+  }
+
+  /** やぐら（太鼓）・お堂（鐘）の近くを通るか。当てたときは別 */
+  private hidden(f: Flight): boolean {
+    if (f.hits.includes("taiko") || f.hits.includes("bell")) return false;
     const { x, z } = f.land;
     const len = Math.hypot(x, z) || 1;
-    for (const id of ["taiko", "bell"] as const) {
+    return (["taiko", "bell"] as const).some((id) => {
       const p = targetOf(id).pos;
       const along = (p.x * x + p.z * z) / len;
-      if (along > 0 && along < len + 4 && Math.abs(p.x * z - p.z * x) / len < 9) return f.homer || len - along > 28 ? "above" : "side";
+      return along > 0 && along < len + 4 && Math.abs(p.x * z - p.z * x) / len < 9;
+    });
+  }
+
+  /** カメラが通ってよい、いちばん低い高さ（やぐら・お堂・マシンの上は、とびこえる） */
+  private floorAt(x: number, z: number): number {
+    let y = 1.7;
+    for (const [ox, oz, high, near, far] of TALL) {
+      const d = Math.hypot(x - ox, z - oz);
+      y = Math.max(y, 1.7 + (high - 1.7) * smooth(clamp((far - d) / (far - near), 0, 1)));
     }
-    return "front";
+    return y;
+  }
+
+  /** 球のすぐうしろ・すこし上を飛んで、追いかける */
+  private chase(): number {
+    const f = this.flight!;
+    // 止まるところへ近づくと、なめらかにおそくなる
+    const w = 0.3;
+    const t = Math.max(0, this.stopAt - w * Math.log(1 + Math.exp((this.stopAt - this.ft) / w)));
+    const k = smooth(smooth(clamp((this.ft - 0.05) / 0.95, 0, 1)));
+    flightAt(f, t, this.p);
+    const rest = smooth(clamp((this.ft - this.stopAt + 0.7) / 1.3, 0, 1));
+    const goal = this.goalPos.set(this.p.x - this.toX * 9, this.p.y + 2.9 + (this.stopY - this.p.y - 2.9) * rest, this.p.z - this.toZ * 9);
+    goal.lerpVectors(HOME_POS, goal, k);
+    for (const id of ["balloonA", "balloonB"] as const) {
+      // アドバルーンの中は、通りぬけない
+      const b = targetPos(targetOf(id), this.now);
+      this.q.set(goal.x - b.x, goal.y - b.y, goal.z - b.z);
+      const d = this.q.length();
+      if (d < 7) goal.addScaledVector(this.q, (7 - d) / (d || 1));
+    }
+    goal.y = Math.max(goal.y, 1.75 + (this.floorAt(goal.x, goal.z) - 1.75) * Math.min(1, k * 6));
+    return k;
   }
 
   /** 球・影・しっぽを、建物ごしにも見えるようにする */
@@ -960,9 +1338,12 @@ export class BattingEngine {
     const ease = (rate: number) => 1 - Math.exp(-dt * rate);
     if (this.phase === "lobby") {
       this.goLobbyCamera(ease(2.4));
+    } else if (this.replay) {
+      if (cam.view?.enabled) cam.clearViewOffset();
+      this.replayCamera();
     } else {
       if (cam.view?.enabled) cam.clearViewOffset();
-      let posRate = 7;
+      const posRate = 7;
       let lookRate = 7;
       let fov = FOV;
       this.goalPos.copy(HOME_POS);
@@ -975,31 +1356,26 @@ export class BattingEngine {
       } else {
         const f = this.flight;
         if (f && (this.phase === "follow" || this.phase === "after")) {
-          flightAt(f, Math.min(this.ft, f.time), this.q);
           if (this.follow) {
-            // 打球の向きへ、すこし前・上へ出て、球を追いかける
-            const dir = Math.atan2(f.land.x, -f.land.z);
-            const go = smooth(clamp(this.ft / Math.max(1.2, this.endAt * 0.8), 0, 1));
-            const { view } = this;
-            const ahead = (view === "side" ? f.carry * 0.8 : view === "above" && !f.homer ? f.carry * 0.64 : Math.min(f.carry * 0.34, f.homer ? 40 : 34)) * go;
-            const aside = view === "side" ? -Math.sign(dir) * 19 * go : 0;
-            // 横へ回るときは、マシンと犬をよけて、とちゅうで一度高く上がる
-            const high = view === "side" ? 3.4 + 24 * (1 - go) : view === "above" ? 27 : 3 + f.apex * 0.3;
-            this.goalPos.set(Math.sin(dir) * ahead + Math.cos(dir) * aside, 2.3 + high * go, 3.4 * (1 - go) - Math.cos(dir) * ahead + Math.sin(dir) * aside);
-            posRate = 4.5;
-            lookRate = 9;
-            const dist = this.camPos.distanceTo(this.q);
-            fov = clamp(52 - dist * 0.17, 34, 52);
-            this.goalLook.copy(this.q);
+            const k = this.chase();
+            this.camPos.copy(this.goalPos);
+            this.ballAt(this.ft, this.goalLook);
+            // やぐらの上などで、球よりずっと高いときは、すこし遠くを見て、球場が見えるようにする
+            this.goalLook.y += Math.max(0, this.camPos.y - this.goalLook.y - 4) * 0.3 * k;
+            const wide = this.size.w > this.size.h;
+            const near = smooth(clamp((this.ft - this.stopAt) / 0.9, 0, 1));
+            fov = FOV + (wide ? 2 : 11) * k - (wide ? 7 : f.homer ? 13 : 17) * near;
+            lookRate = 10 + 8 * k;
+            if (this.splashed && this.gone) this.goalLook.set(this.splash!.x, this.splash!.y + 0.8, this.splash!.z);
             if (this.phase === "after" && f.caught) {
               this.goalLook.set(this.dog.position.x, 1.3, this.dog.position.z);
-              fov = clamp(700 / Math.max(10, this.camPos.distanceTo(this.goalLook)), 9, 34);
-              posRate = 2;
+              fov = clamp(700 / Math.max(10, this.camPos.distanceTo(this.goalLook)), 12, 34);
               lookRate = 6;
             }
           } else {
             // その場から見送る（ファウル・ゴロ・動きをへらす設定のとき）
             const far = f.fair ? 1 : 0.5;
+            this.ballAt(this.ft, this.q);
             this.goalLook.lerp(this.q.setZ(Math.min(this.q.z, -2)), calm ? 0.55 : far * 0.45);
             fov = calm && f.fair ? 40 : FOV;
             lookRate = 5;
@@ -1056,23 +1432,26 @@ export class BattingEngine {
       tail = true;
     } else if (this.flight && (this.phase === "freeze" || this.phase === "follow" || this.phase === "after")) {
       const f = this.flight;
-      const t = this.phase === "freeze" ? 0 : Math.min(this.ft, f.time);
-      flightAt(f, t, m.position);
+      const t = this.phase === "freeze" ? 0 : this.ft;
+      this.ballAt(t, m.position);
+      m.visible = !this.gone;
       if (f.caught && this.ft >= f.land.t) {
         // フレブルが、くわえている
         const side = this.p.set(1, 0, 0).applyQuaternion(this.camera.quaternion);
         m.position.set(this.dog.position.x - side.x * 0.75, this.dog.position.y + 1.02, this.dog.position.z - side.z * 0.75 + 0.05);
       } else if (this.phase === "follow") this.ball.spin(dt * 34);
       if (this.phase !== "freeze" && !(f.caught && this.ft >= f.land.t)) {
-        this.fx.tail.update((k, out) => void flightAt(f, Math.max(0, t - k * 0.021), out), (at) => Math.max(0.055, at.distanceTo(cam) * 0.0052) * 0.95, cam);
-        tail = this.phase === "follow" || this.ft < f.time;
+        this.fx.tail.update((k, out) => void this.ballAt(Math.max(0, t - k * 0.021), out), (at) => Math.max(0.055, at.distanceTo(cam) * (0.0052 + this.big * 0.0045)) * 0.95, cam);
+        tail = !this.splashed && (this.phase === "follow" || this.ft < f.time);
       }
     }
     this.fx.tail.mesh.visible = tail;
+    this.big += ((this.follow && this.flight ? 1 : 0) - this.big) * (this.follow ? 1 - Math.exp(-dt * 3) : 1);
+    if (!m.visible) this.shadow.visible = false;
     if (m.visible) {
       const dist = m.position.distanceTo(cam);
-      m.scale.setScalar(this.phase === "windup" ? 0.1 : Math.max(0.058, dist * 0.0052));
-      this.shadow.visible = this.phase !== "windup" && m.position.y < 40;
+      m.scale.setScalar(this.phase === "windup" ? 0.1 : Math.max(0.058, dist * (0.0052 + this.big * 0.0068)));
+      this.shadow.visible = this.phase !== "windup" && m.position.y < 40 && !(this.splash && this.ft > this.splash.t);
       const s = Math.max(0.3, dist * 0.02) * (1 + m.position.y * 0.03);
       this.shadow.position.set(m.position.x, 0.024, m.position.z);
       this.shadow.scale.setScalar(s / 0.4);
@@ -1086,7 +1465,7 @@ export class BattingEngine {
     const self = plan?.aim === "self";
     // 空振り・見のがしのあとは、球が通ったところと、振ったところを見せる
     const review = self && !this.flight && !!this.pitch && ((this.phase === "pitch" && this.pt > pitchTime(this.pitch) + 0.03) || this.phase === "after");
-    this.guide.visible = atBat || review;
+    this.guide.visible = !this.replay && (atBat || review);
     this.bat.root.visible = !!plan && !this.away && this.phase !== "intro" && this.phase !== "done";
     if (!plan || !this.guide.visible) {
       this.ghostK = 0;
@@ -1145,20 +1524,21 @@ export class BattingEngine {
       this.dog.material.color.copy(this.theme.dog);
     }
     // 打球のあいだは、お店の時計ごと早めたり、ゆっくりにしたりする（的の場所と、打球の計算がずれないように）
-    const sim = this.phase === "freeze" ? 0 : this.phase === "follow" ? dt * this.flightRate() : dt;
-    this.fxNow += dt;
+    const sim = this.phase === "freeze" ? 0 : this.replay ? dt * this.replayRate() : this.phase === "follow" ? dt * this.flightRate() : dt;
+    if (this.replay) this.replay.t += dt;
+    this.fxNow += this.replay?.shot === 0 ? dt * 0.5 : dt;
     this.now += sim;
     this.step(this.phase === "freeze" ? dt : sim);
 
     this.bat.tension = this.phase === "windup" ? smooth(clamp((this.pt + WINDUP) / WINDUP, 0, 1)) : this.phase === "pitch" ? 1 : 0;
-    if (sim > 0) this.bat.update(dt);
+    if (sim > 0) this.bat.update(this.replay ? sim : dt);
     this.moveArm();
     this.moveDog(sim);
     this.moveCamera(dt);
     this.moveBall(dt);
     this.moveGuide(dt);
-    this.world.cage.visible = !this.away && this.phase !== "lobby" && this.camPos.z > 1;
-    this.world.update(this.now, sim);
+    this.world.cage.visible = !this.replay && !this.away && this.phase !== "lobby" && this.camPos.z > 1;
+    this.world.update(this.now, sim, this.camPos);
     const px = (this.size.h * this.ratio) / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
     this.fx.update(this.fxNow, px, this.camera.position, { petals: this.theme.petals, snow: this.theme.snow, firefly: this.theme.firefly });
     this.renderer.render(this.world.scene, this.camera);

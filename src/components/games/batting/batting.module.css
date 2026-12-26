@@ -682,6 +682,48 @@
   font-style: normal;
 }
 
+/* つぎのメダルまで */
+.goal {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  margin: 2px 0 1px;
+  --tone: #d98f4e;
+}
+
+.goal[data-level="2"] {
+  --tone: #cfdbe6;
+}
+
+.goal[data-level="3"] {
+  --tone: #ffcb3d;
+}
+
+.goal > span {
+  height: 6px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+.goal i {
+  display: block;
+  height: 100%;
+  border-radius: 9px;
+  background: var(--tone);
+  transition: width 0.55s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.goal[data-full] i {
+  background: linear-gradient(90deg, #ffcb3d, #fff0b0, #ffcb3d);
+}
+
+.goal svg {
+  display: block;
+}
+
 .speedChip {
   justify-self: end;
   display: grid;
@@ -1241,6 +1283,183 @@
 }
 
 /* ---------- 結果 ---------- */
+
+/* 「きょうの1本」 */
+.replay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  color: #fff;
+  --edge: rgba(8, 20, 28, 0.85);
+}
+
+.replay::before,
+.replay::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: calc(6.5% + env(safe-area-inset-top));
+  background: #0a1519;
+  animation: bar-in 0.4s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.replay::before {
+  top: 0;
+  --from: -100%;
+}
+
+.replay::after {
+  bottom: 0;
+  --from: 100%;
+}
+
+@keyframes bar-in {
+  from {
+    transform: translateY(var(--from));
+  }
+}
+
+.replay header {
+  position: absolute;
+  top: calc(6.5% + env(safe-area-inset-top) + 12px);
+  left: max(14px, env(safe-area-inset-left));
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+
+.replay strong {
+  padding: 3px 15px 5px;
+  border-radius: 8px;
+  background: var(--red);
+  font-size: min(6.6cqw, 32px);
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.replay header small {
+  padding: 2px 10px 3px;
+  border-radius: 7px;
+  background: rgba(14, 32, 30, 0.8);
+  font-size: 14px;
+}
+
+.replay footer {
+  position: absolute;
+  bottom: calc(6.5% + env(safe-area-inset-bottom) + 14px);
+  left: max(14px, env(safe-area-inset-left));
+  right: max(14px, env(safe-area-inset-right));
+}
+
+.replayCarry {
+  display: flex;
+  align-items: baseline;
+  margin: 0 0 6px;
+  text-shadow: 2px 0 var(--edge), -2px 0 var(--edge), 0 2px var(--edge), 0 -2px var(--edge), 1.5px 1.5px var(--edge), -1.5px 1.5px var(--edge), 1.5px -1.5px var(--edge), -1.5px -1.5px var(--edge);
+}
+
+.replayCarry b {
+  font-size: min(19cqw, 84px);
+  font-weight: 400;
+  line-height: 0.95;
+  color: #ffdf6b;
+  font-variant-numeric: tabular-nums;
+}
+
+.replayCarry small {
+  margin-left: 3px;
+  font-size: 27px;
+}
+
+.replay dl {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  animation: call-in 0.34s 0.15s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+.replay dl > div {
+  padding: 5px 12px 6px;
+  border-radius: 11px;
+  background: rgba(14, 32, 30, 0.82);
+}
+
+.replay dt {
+  font-size: 11px;
+  color: #a9dcc2;
+}
+
+.replay dd {
+  margin: 0;
+  font-size: 23px;
+  line-height: 1.1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.replay dd small {
+  margin-left: 2px;
+  font-size: 12px;
+}
+
+.replay button {
+  position: absolute;
+  top: calc(6.5% + env(safe-area-inset-top) + 12px);
+  right: max(14px, env(safe-area-inset-right));
+  min-height: 44px;
+  padding: 0 18px;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  border-radius: 99px;
+  background: rgba(14, 32, 30, 0.72);
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.replay button:focus-visible {
+  outline: 3px solid #ffdf6b;
+  outline-offset: 2px;
+}
+
+/* 消さずにかくす（もどってきたとき、数えあげやスタンプの動きをくり返さないように） */
+.resultBack[data-hidden] {
+  visibility: hidden;
+}
+
+.mapSide {
+  display: grid;
+  gap: 8px;
+}
+
+.watch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 2px solid var(--red);
+  border-radius: 13px;
+  background: #fff;
+  color: var(--red);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.watch svg {
+  width: 20px;
+  height: 20px;
+}
+
+.watch:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+}
 
 .resultBack {
   position: absolute;
