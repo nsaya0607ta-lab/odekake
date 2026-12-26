@@ -13,6 +13,7 @@ import { lockPageScroll } from "@/lib/scroll-lock";
 import { BattingAudio } from "./audio";
 import styles from "./batting.module.css";
 import type { BattingEngine, EngineEvents, Plan, ReplayInfo } from "./engine";
+import { useBackGuard, useTouchGuard } from "./guard";
 import { hitWord, Hud, ReplayView, type HudState } from "./hud";
 import type { DogPictures } from "./poses";
 import { ResultCard, type Finished } from "./result";
@@ -65,6 +66,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
   /** 結果のカードから、もう一度見ている */
   const [watching, setWatching] = useState(false);
 
+  const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const engine = useRef<BattingEngine | null>(null);
   const audio = useRef<BattingAudio | null>(null);
@@ -304,6 +306,10 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     };
   }, [record, pickSwing]);
 
+  // 打つ指の動きで、ページがもどったり画面が動いたりしないように
+  useTouchGuard(box, (screen === "play" && !sheet) || watching);
+  useBackGuard(screen === "play" && !sheet, pause);
+
   // 画面をはなれたら、自動でひとやすみ
   useEffect(() => {
     if (screen !== "play") return;
@@ -342,7 +348,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
   const ding = useCallback(() => audio.current?.tap(), []);
 
   return (
-    <div className={styles.game} data-screen={screen}>
+    <div ref={box} className={styles.game} data-screen={screen}>
       <canvas ref={canvas} className={styles.canvas} aria-hidden="true" />
       {screen === "play" || watching ? (
         <div
