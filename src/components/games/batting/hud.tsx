@@ -5,7 +5,7 @@ import type { BatSpec } from "@/lib/games/batting/bats";
 import { targetOf, TOUCH_RATIO, JUST_RATIO } from "@/lib/games/batting/config";
 import { PITCH_KINDS } from "@/lib/games/batting/pitch";
 import { LINER_HEIGHT, MOON_HEIGHT, type Medal } from "@/lib/games/batting/progress";
-import { derbyOuts, formatPoints, GRAND_CARRY, POINTS, waysOf } from "@/lib/games/batting/score";
+import { derbyOuts, formatPoints, GRAND_CARRY, overFence, POINTS, waysOf } from "@/lib/games/batting/score";
 import { SWINGS, type SwingId } from "@/lib/games/batting/swings";
 import type { AimMode, BallResult, Hand, Pitch, Way } from "@/lib/games/batting/types";
 import styles from "./batting.module.css";
@@ -200,6 +200,8 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
   const last = s.call?.result;
   const lastRate = s.balls[s.balls.length - 1]?.streak ?? 1;
   const good = !!last && last.points > 0;
+  /** ホームランが、柵をこえた長さ（1m ごとの点が、ぐんと大きくなるところ） */
+  const over = last?.kind === "homer" && last.land ? overFence(last.land, last.carry) : 0;
   const tip = last && last.kind !== "homer" && (!last.just || s.call!.slip.why === "level") ? slipText(s.call!.slip, last.kind === "miss") : "";
   const waiting = !s.flying && !s.call && !!s.pitch;
   const guide = newcomer && s.index < 4 && !s.flying && !s.call && !s.swung;
@@ -298,6 +300,7 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
             {s.call!.medal ? <li data-tag={s.call!.medal === 4 ? "platinum" : "gold"}>{MEDAL_NAME[s.call!.medal]}にとどいた！</li> : null}
             {last.just ? <li data-tag="just">ジャスト！</li> : null}
             {last.kind === "homer" ? <li data-tag="way">{wayText(last)}</li> : null}
+            {over && s.mode !== "derby" ? <li data-tag="over">柵ごえ <Tenth value={over} />m</li> : null}
             {last.wide ? <li data-tag="gold">{s.mode === "derby" ? "広角打法 はずれが1つもどる" : `広角打法 ＋${formatPoints(s.aim === "auto" ? POINTS.wide / 3 : POINTS.wide)}`}</li> : null}
             {last.hits.map((id) => (
               <li key={id} data-tag="target">

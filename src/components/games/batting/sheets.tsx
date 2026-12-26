@@ -327,6 +327,7 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
           <b>飛んだ距離が、点になる</b>
           <dl className={styles.points}>
             <div><dt>飛距離 1m</dt><dd>{POINTS.meter}点</dd></div>
+            <div><dt>柵をこえたぶん 1m<small>柵までは、1m {POINTS.meter}点のまま</small></dt><dd>{POINTS.over}点</dd></div>
             <div><dt>ホームラン</dt><dd>＋{formatPoints(POINTS.homer)}点</dd></div>
             <div><dt>ジャスト！</dt><dd>＋{POINTS.just}点</dd></div>
             <div><dt>広角打法（3つの向きへホームラン）</dt><dd>＋{formatPoints(POINTS.wide)}点</dd></div>
@@ -353,6 +354,10 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
         <li>
           <b>「ランダム」は、なにが来るかわからない</b>
           <p>もみじ打席では、球種も速さも（60〜155km/h）、1球ごとに変わります。速さは「？？」で、球がマシンをはなれた瞬間にわかります。</p>
+        </li>
+        <li>
+          <b>フレンドとくらべる・見せる</b>
+          <p>「フレンド」のボタンで、打席ごとのベスト・ダービー・きょうの20球の順位が見られます。見えるのは、自分とフレンドだけ。ゲームのあとの「見せる」で、結果のカードをアプリのSNSにのせられます。</p>
         </li>
         <li>
           <b>むずかしいときは「かんたん」</b>

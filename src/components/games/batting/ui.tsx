@@ -7,7 +7,7 @@ import type { PitcherStamp } from "@/lib/games/batting/pitching/record";
 import type { BatId } from "@/lib/games/batting/types";
 import styles from "./batting.module.css";
 
-export type IconName = "back" | "close" | "pause" | "gear" | "help" | "stamp" | "lock" | "retry" | "play" | "wind";
+export type IconName = "back" | "close" | "pause" | "gear" | "help" | "stamp" | "lock" | "retry" | "play" | "wind" | "friends" | "send";
 
 export function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, ReactNode> = {
@@ -20,6 +20,8 @@ export function Icon({ name }: { name: IconName }) {
     lock: <path d="M7 11V8.500a5 5 0 0 1 10 0V11M5.500 11h13v9h-13v-9Z" />,
     retry: <path d="M5 12a7 7 0 1 0 2.200-5.100M5 4v4.200h4.200" />,
     play: <path d="M8 5.500v13l10.500-6.500L8 5.500Z" />,
+    friends: <path d="M8.700 11.200a3.100 3.100 0 1 0 0-6.200 3.100 3.100 0 0 0 0 6.200ZM2.800 19c.3-3.300 2.600-5.300 5.900-5.300s5.600 2 5.900 5.300M15.300 5.200a3 3 0 0 1 0 5.800M17.300 14c2.300.6 3.700 2.300 3.900 5" />,
+    send: <path d="M12 15V4.500M7.800 8.500 12 4.300l4.200 4.200M5 12.500V19h14v-6.500" />,
     wind: <path d="M3.500 9h10a2.700 2.700 0 1 0-2.600-3.500M3.500 13h14a2.700 2.700 0 1 1-2.600 3.500M3.500 17h6.500" />,
   };
   return (
@@ -29,7 +31,7 @@ export function Icon({ name }: { name: IconName }) {
   );
 }
 
-export function Sheet({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Sheet({ title, onClose, children, wide, tall }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; tall?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -43,7 +45,7 @@ export function Sheet({ title, onClose, children, wide }: { title: string; onClo
         onClose();
       } else if (e.key === "Tab") {
         // 開いているあいだは、シートの中だけをまわる
-        const list = ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input");
+        const list = ref.current?.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input, textarea");
         if (!list?.length) return;
         const first = list[0]!;
         const last = list[list.length - 1]!;
@@ -59,7 +61,7 @@ export function Sheet({ title, onClose, children, wide }: { title: string; onClo
   }, [onClose]);
   return (
     <div className={styles.sheetBack} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} className={styles.sheet} data-wide={wide || undefined} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
+      <div ref={ref} className={styles.sheet} data-wide={wide || undefined} data-tall={tall || undefined} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
         <header className={styles.sheetHead}>
           <h2>{title}</h2>
           <button type="button" className={styles.closeButton} onClick={onClose} aria-label="とじる">
