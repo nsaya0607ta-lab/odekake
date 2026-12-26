@@ -1,8 +1,9 @@
-/** バットの形と、スイングの動き。持っているのは、フレブルのなかまの前あし */
+/** バットの形と、スイングの動き。持っているのは、フレブルのなかま（batter.ts） */
 import * as THREE from "three";
 import { BAT_TILT } from "@/lib/games/batting/config";
 import type { SwingSpec } from "@/lib/games/batting/swings";
 import type { BatId, Hand } from "@/lib/games/batting/types";
+import { Batter } from "./batter";
 import { Builder } from "./build";
 
 /** 根もと（にぎり）から、しんまでの長さ（m） */
@@ -78,7 +79,7 @@ export function batGeometry(id: BatId): THREE.BufferGeometry {
 
 export const batMaterial = () => new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 60, specular: new THREE.Color("#5a5a5a") });
 
-/** 前あし2つと、うで */
+/** にぎっている前あし2つ */
 function pawGeometry(): THREE.BufferGeometry {
   const b = new Builder();
   const fur = "#fbf1e0";
@@ -87,12 +88,12 @@ function pawGeometry(): THREE.BufferGeometry {
     for (let i = 0; i < 3; i += 1) b.ball(0.024, "#fffaf0", { x: -0.03 + i * 0.03, y: y + 0.004, z: 0.066, sy: 1.25 }, 10);
     b.ball(0.022, "#f3b7ae", { x: side * 0.052, y: y + 0.02, z: 0.03 }, 8);
   }
-  b.bar([0, 0.085, -0.01], [-0.42, -0.34, 0.2], 0.05, [fur, fur], 12);
-  b.bar([0, 0.19, -0.02], [-0.5, -0.12, -0.12], 0.05, [fur, "#d9cbbb"], 12);
   return b.build();
 }
 
-type Key = { t: number; hand: THREE.Vector3; dir: THREE.Vector3 };
+/** turn は、体がマシンのほうへ回った角度（ラジアン） */
+type Key = { t: number; hand: THREE.Vector3; dir: THREE.Vector3; turn: number };
+const REST_TURN = -0.18;
 const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 const TRAIL = 14;
@@ -102,6 +103,8 @@ export class BatView {
   readonly root = new THREE.Group();
   readonly trail: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private bat = new THREE.Group();
+  private batter = new Batter();
+  private turn = REST_TURN;
   private mesh: THREE.Mesh | null = null;
   private material = batMaterial();
   private since = 99;
@@ -120,7 +123,7 @@ export class BatView {
   tension = 0;
 
   constructor() {
-    this.root.add(this.bat);
+    this.root.add(this.bat, this.batter.group);
     this.bat.add(new THREE.Mesh(pawGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true })));
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TRAIL * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage));
@@ -180,12 +183,12 @@ export class BatView {
     const d1 = v(Math.cos(turn), -BAT_TILT, -Math.sin(turn)).normalize();
     const point = v(x * this.side, y, z);
     this.keys = [
-      { t: 0, hand: v(-0.5, 1.06, 0.62), dir: v(0.16, 0.9, 0.4).normalize() },
-      { t: 0.55, hand: v(-0.44, 0.98, 0.42), dir: v(0.62, 0.12, 0.78).normalize() },
-      { t: 1, hand: point.clone().addScaledVector(d1, -SWEET), dir: d1 },
-      { t: 1.9, hand: v(-0.36, 1.02, -0.2), dir: v(0.1, 0.16, -0.98).normalize() },
-      { t: 3.1, hand: v(-0.46, 1.2, -0.06), dir: v(-0.86, 0.42, -0.28).normalize() },
-      { t: 6, hand: v(-0.52, 1.24, 0.1), dir: v(-0.72, 0.62, 0.3).normalize() },
+      { t: 0, hand: v(-0.5, 1.06, 0.62), dir: v(0.16, 0.9, 0.4).normalize(), turn: this.turn },
+      { t: 0.55, hand: v(-0.44, 0.98, 0.42), dir: v(0.62, 0.12, 0.78).normalize(), turn: 0.3 },
+      { t: 1, hand: point.clone().addScaledVector(d1, -SWEET), dir: d1, turn: 0.85 },
+      { t: 1.9, hand: v(-0.36, 1.02, -0.2), dir: v(0.1, 0.16, -0.98).normalize(), turn: 1.2 },
+      { t: 3.1, hand: v(-0.46, 1.2, -0.06), dir: v(-0.86, 0.42, -0.28).normalize(), turn: 1.5 },
+      { t: 6, hand: v(-0.52, 1.24, 0.1), dir: v(-0.72, 0.62, 0.3).normalize(), turn: 1.42 },
     ];
     this.samples = [];
     this.fade = 1;
@@ -204,6 +207,7 @@ export class BatView {
     if (k >= last.t) {
       this.pos.copy(last.hand);
       this.dir.copy(last.dir);
+      this.turn = last.turn;
       return;
     }
     let i = 0;
@@ -213,6 +217,7 @@ export class BatView {
     const u = (k - a.t) / (b.t - a.t);
     const e = i >= 4 ? 1 - (1 - u) ** 2 : u;
     this.pos.lerpVectors(a.hand, b.hand, e);
+    this.turn = a.turn + (b.turn - a.turn) * e;
     this.dir.copy(a.dir).applyQuaternion(this.quat.identity().slerp(new THREE.Quaternion().setFromUnitVectors(a.dir, b.dir), e));
   }
 
@@ -239,7 +244,9 @@ export class BatView {
       const e = this.since < 90 ? 1 - Math.exp(-dt * 11) : 1;
       this.pos.lerp(goal, e);
       this.dir.lerp(dir, e).normalize();
+      this.turn += (REST_TURN - k * 0.22 - this.turn) * e;
     }
+    this.batter.update(this.pos, this.dir, this.turn, this.since < 0.85 ? 0 : this.tension, this.time);
     this.bat.position.copy(this.pos);
     this.bat.quaternion.setFromUnitVectors(this.up, this.dir);
 

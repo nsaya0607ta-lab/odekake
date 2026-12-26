@@ -468,6 +468,19 @@ export class BattingAudio {
     if (level > 0.7) for (const d of [0.25, 0.75]) this.tone(1700, 2500, 0.26, 0.035, { delay: d, attack: 0.04, echo: 0.3 });
   }
 
+  /** ここ一番の球の前に、客席から手びょうし（パン・パン・パパパン） */
+  clap(): void {
+    [0, 0.34, 0.68, 0.85, 1.02].forEach((d) => {
+      for (let i = 0; i < 7; i += 1) this.puff(1350 + Math.random() * 900, 1000, 0.035, 0.05, { delay: d + Math.random() * 0.03, q: 1.6, echo: 0.25 });
+    });
+  }
+
+  /** リプレイのはじまり */
+  rewind(): void {
+    this.puff(500, 3600, 0.34, 0.16, { q: 2.2, attack: 0.2, echo: 0.2 });
+    this.tone(330, 990, 0.32, 0.06, { type: "triangle", attack: 0.12, echo: 0.3 });
+  }
+
   boom(size: number): void {
     const v = Math.min(1, size);
     this.tone(96, 38, 0.55, 0.36 * v, { echo: 0.4 });

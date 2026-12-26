@@ -50,5 +50,20 @@ export function pitchAt(p: Pitch, t: number, out: Vec = { x: 0, y: 0, z: 0 }): V
   return out;
 }
 
+/**
+ * はなれてから t 秒に見せる、白い球のしるしの場所（ホームベースの上）。
+ * 「いまの曲がりかたのまま進んだら、ここに来る」ところ。まっすぐの球は動かない。曲がる球は、曲がらなかったときの場所から
+ * 曲がりに合わせて動き、届くときに、ほんとうの場所（p.x, p.y）に重なる
+ */
+export function markAt(p: Pitch, t: number, out: { x: number; y: number } = { x: 0, y: 0 }): { x: number; y: number } {
+  const k = PITCH_KINDS[p.kind];
+  const u = Math.min(1, Math.max(0, t / pitchTime(p)));
+  // 曲がった量 u^late に、いまの曲がるいきおい × のこりの時間 を足す
+  const left = 1 - u ** k.late - k.late * u ** (k.late - 1) * (1 - u);
+  out.x = p.x - k.bx * left;
+  out.y = p.y - k.by * left;
+  return out;
+}
+
 /** ストライクゾーンの中か（すこし大きめに見る） */
 export const inZone = (p: Pitch): boolean => Math.abs(p.x) <= ZONE.x + 0.04 && p.y >= ZONE.low - 0.04 && p.y <= ZONE.high + 0.04;

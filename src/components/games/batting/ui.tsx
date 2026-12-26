@@ -70,7 +70,7 @@ export function Sheet({ title, onClose, children, wide }: { title: string; onClo
   );
 }
 
-const MEDAL_NAME = ["メダルなし", "銅メダル", "銀メダル", "金メダル"] as const;
+export const MEDAL_NAME = ["メダルなし", "銅メダル", "銀メダル", "金メダル"] as const;
 
 /** 1まいのメダル（ふちがギザギザの、おみせのメダル） */
 export function MedalMark({ level, size = 22, dim }: { level: Medal; size?: number; dim?: boolean }) {

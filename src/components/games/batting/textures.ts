@@ -510,14 +510,16 @@ export class ScoreBoard {
       this.texture.needsUpdate = true;
       return;
     }
-    label("スコア", 362, 66);
-    value(s.score, 362, 150, 118, "#ffd257");
-    label("残り", 362, 262);
-    value(s.ball, 362, 344, 96, "#ffffff");
-    label("飛距離", 580, 262);
-    value(s.far, 580, 344, 96, "#ff9f6b");
-    label("球速", 836, 262);
-    value(s.speed, 836, 344, 96, "#9fe0ff");
+    // 打席から見ると、下のまんなかはマシンの頭にかくれるので、だいじな数字は上と右に
+    label("スコア", 362, 62);
+    c.font = `900 124px ${font}`;
+    value(s.score, 362, 156, 124 * Math.min(1, 400 / c.measureText(s.score).width), "#ffd257");
+    ([["残り", s.ball, "#ffffff"], ["球速", s.speed, "#9fe0ff"], ["飛距離", s.far, "#ff9f6b"]] as const).forEach(([name, text, color], i) => {
+      label(name, 800, 46 + i * 134);
+      value(text, 800, 106 + i * 134, 78, color);
+    });
+    c.fillStyle = "rgba(255,255,255,.12)";
+    c.fillRect(780, 34, 4, 372);
     this.texture.needsUpdate = true;
   }
 }

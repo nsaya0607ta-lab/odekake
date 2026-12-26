@@ -62,7 +62,7 @@ export function adviceOf(balls: readonly BallResult[], aim: AimMode, mode: GameM
 
 export type Finished = { key: number; mode: GameMode; cage: CageId; title: string; aim: AimMode; balls: BallResult[]; report: Report };
 
-export function ResultCard({ f, audio, pictures, onAgain, onLobby }: { f: Finished; audio: BattingAudio | null; pictures: Map<BatId, string>; onAgain: () => void; onLobby: () => void }) {
+export function ResultCard({ f, audio, pictures, hidden, onWatch, onAgain, onLobby }: { f: Finished; audio: BattingAudio | null; pictures: Map<BatId, string>; /** リプレイを見ているあいだは、かくす */ hidden: boolean; onWatch: (() => void) | null; onAgain: () => void; onLobby: () => void }) {
   const { balls, report, mode } = f;
   const total = sumPoints(balls);
   const homers = countHomers(balls);
@@ -74,7 +74,6 @@ export function ResultCard({ f, audio, pictures, onAgain, onLobby }: { f: Finish
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    box.current?.focus({ preventScroll: true });
     const t = window.setTimeout(() => setGo(true), 260);
     const { medal, newStamps } = report;
     if (audio) {
@@ -84,12 +83,17 @@ export function ResultCard({ f, audio, pictures, onAgain, onLobby }: { f: Finish
     return () => window.clearTimeout(t);
   }, [audio, report]);
 
+  // リプレイからもどってきたら、カードにフォーカスをもどす
+  useEffect(() => {
+    if (!hidden) box.current?.focus({ preventScroll: true });
+  }, [hidden]);
+
   const goals: readonly number[] | null = mode === "cage" ? cageOf(f.cage).medals : mode === "derby" ? DERBY_MEDALS : null;
   const next = goals && report.medal < 3 ? goals[report.medal]! : null;
   const now = mode === "derby" ? homers : total;
   const unit = mode === "derby" ? "本" : "点";
   return (
-    <div className={styles.resultBack}>
+    <div className={styles.resultBack} data-hidden={hidden || undefined} inert={hidden}>
       <div ref={box} className={styles.result} role="dialog" aria-label="けっか" tabIndex={-1}>
         <div className={styles.resultScroll}>
           <p className={styles.resultTitle}>{f.title}</p>
@@ -115,7 +119,15 @@ export function ResultCard({ f, audio, pictures, onAgain, onLobby }: { f: Finish
           ) : null}
 
           <div className={styles.resultBody}>
-            <SprayMap balls={balls} />
+            <div className={styles.mapSide}>
+              <SprayMap balls={balls} />
+              {onWatch ? (
+                <button type="button" className={styles.watch} onClick={onWatch}>
+                  <Icon name="play" />
+                  きょうの1本
+                </button>
+              ) : null}
+            </div>
             <dl className={styles.stats}>
               <div><dt>ホームラン</dt><dd>{homers}<small>本</small></dd></div>
               <div><dt>いちばん遠く</dt><dd>{far ? <Tenth value={far} /> : "--"}<small>m</small></dd></div>

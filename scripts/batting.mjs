@@ -64,12 +64,13 @@ function swing(pitch, err, { mode = "auto", aim = { x: 0, y: 0 }, window = 1, ba
 }
 
 /** 腕前：タイミングのぶれ（秒）・くせ・ミートのぶれ（m）・見のがし・コースに合わせてタイミングを変えられるか（0〜1）・
- *  球のすこし下をねらえるか（0 は、見えているバットのまんなかに合わせる） */
+ *  球のすこし下をねらえるか（0 は、見えているバットのまんなかに合わせる）・
+ *  動くしるしを追う指のおくれ（秒）・のこりの曲がりを先読みできるわりあい（0〜1） */
 const SKILLS = {
-  はじめて: { sd: 0.05, bias: 0.012, aim: 0.048, pass: 0.03, course: 0, low: 0 },
-  ふつう: { sd: 0.032, bias: 0.004, aim: 0.032, pass: 0.01, course: 0.3, low: 0.5 },
-  じょうず: { sd: 0.021, bias: 0, aim: 0.021, pass: 0, course: 0.65, low: 0.8 },
-  名人: { sd: 0.013, bias: 0, aim: 0.013, pass: 0, course: 0.9, low: 1 },
+  はじめて: { sd: 0.05, bias: 0.012, aim: 0.048, pass: 0.03, course: 0, low: 0, lag: 0.2, read: 0 },
+  ふつう: { sd: 0.032, bias: 0.004, aim: 0.032, pass: 0.01, course: 0.3, low: 0.5, lag: 0.17, read: 0.35 },
+  じょうず: { sd: 0.021, bias: 0, aim: 0.021, pass: 0, course: 0.65, low: 0.8, lag: 0.15, read: 0.65 },
+  名人: { sd: 0.013, bias: 0, aim: 0.013, pass: 0, course: 0.9, low: 1, lag: 0.13, read: 0.85 },
 };
 
 /** 速い球・曲がる球ほど、ぶれる */
@@ -79,12 +80,15 @@ function playPitch(pitch, skill, rng, opts) {
   if (rng() < skill.pass) return null;
   const goal = K.bestTiming(pitch, opts.hand ?? "right") * K.fairWindow(opts.window ?? 1, opts.bat ?? bat, opts.style ?? plain) * skill.course;
   const err = goal + skill.bias + gauss(rng) * skill.sd * wobble(pitch);
-  // 来る場所のしるしは見えている。速い球ほど、合わせる時間がなく、まにあわないぶんは、まんなかへ寄る
+  // しるしは見えている。変化球では動くので、指はすこしおくれて追い、うまい人ほど、のこりの曲がりを先読みする
+  const seen = P.markAt(pitch, P.pitchTime(pitch) + err - C.SWING_LEAD - skill.lag);
+  const at = { x: seen.x + (pitch.x - seen.x) * skill.read, y: seen.y + (pitch.y - seen.y) * skill.read };
+  // 速い球ほど、合わせる時間がなく、まにあわないぶんは、まんなかへ寄る
   const late = skill.aim * (0.7 + 0.3 * (pitch.speed / 100));
   const pull = Math.min(0.5, late * 5);
   const mid = (C.ZONE.low + C.ZONE.high) / 2;
-  const x = pitch.x * (1 - pull) + gauss(rng) * late * 1.3;
-  const y = pitch.y + (mid - pitch.y) * pull - C.BEST_DY * skill.low + gauss(rng) * late;
+  const x = at.x * (1 - pull) + gauss(rng) * late * 1.3;
+  const y = at.y + (mid - at.y) * pull - C.BEST_DY * skill.low + gauss(rng) * late;
   const aim = { x, y };
   return { err, out: swing(pitch, err, { ...opts, aim, clock: rng() * 100 }) };
 }
@@ -134,6 +138,28 @@ function verify() {
         ok(q.z > z && q.y >= 0.05 - 1e-9, `${kind} ${speed}km/h が、とちゅうで もどる・地面にもぐる`);
         z = q.z;
       }
+    }
+  });
+
+  part("しるし：まっすぐは動かず、曲がる球は曲がるほうへだけ動いて、届くときにほんとうの場所に重なる", () => {
+    for (const kind of kinds) for (const speed of [70, 95, 130, 158]) for (const hand of [-0.2, 0.1]) {
+      const p = { kind, speed, x: hand, y: 0.7, gold: false };
+      const { bx, by } = P.PITCH_KINDS[kind];
+      const T = P.pitchTime(p);
+      const first = P.markAt(p, 0);
+      ok(near(first.x, p.x - bx) && near(first.y, p.y - by), `${kind} のしるしが、曲がらなかったときの場所から始まらない`);
+      for (const t of [T, T + 0.3]) ok(near(P.markAt(p, t).x, p.x) && near(P.markAt(p, t).y, p.y), `${kind} のしるしが、届くときに球と重ならない`);
+      const total = Math.hypot(bx, by);
+      let before = total;
+      for (let i = 1; i <= 60; i += 1) {
+        const at = P.markAt(p, (T * i) / 60);
+        const left = Math.hypot(at.x - p.x, at.y - p.y);
+        ok(left <= before + 1e-9 && before - left <= total * 0.05 + 1e-9, `${kind} ${speed}km/h のしるしが、もどる・とぶ`);
+        before = left;
+      }
+      // 指で追えるように、とちゅうの 80% までに、だいたい落ちつく
+      const late = P.markAt(p, T * 0.8);
+      ok(Math.hypot(late.x - p.x, late.y - p.y) <= 0.09, `${kind} のしるしが、手もとで動きすぎる`);
     }
   });
 

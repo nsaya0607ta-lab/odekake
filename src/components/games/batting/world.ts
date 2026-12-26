@@ -7,6 +7,7 @@ import * as THREE from "three";
 import { FENCE_HEIGHT, fenceAt, targetOf, targetPos } from "@/lib/games/batting/config";
 import type { TargetId } from "@/lib/games/batting/types";
 import { Builder } from "./build";
+import { Crowd, standDepth, standHeight } from "./crowd";
 import { cloudTexture, bannerTexture, canvasTexture, drumTexture, fenceTexture, glowTexture, homerBoardTexture, lanternTexture, machineFaceTexture, netTexture, noiseTexture, plateTexture, ScoreBoard, shadowTexture } from "./textures";
 import type { Theme } from "./themes";
 
@@ -159,6 +160,9 @@ const rand = (seed: number) => {
   return v - Math.floor(v);
 };
 
+/** 球が落ちたときの、町の高さ（家は屋根、木はこずえ）。飛んでいく球を、めりこませないためだけに使う */
+export type Top = { y: number; kind: "stand" | "roof" | "tree" | "ground" };
+
 /** 当たった的の、ゆれ・光りかた */
 type Hit = { at: number; power: number };
 
@@ -172,6 +176,9 @@ export class World {
   readonly cage = new THREE.Group();
   readonly arm = new THREE.Group();
   readonly machine = new THREE.Group();
+  /** 左右の高いネット（リプレイで、外から見るときはかくす） */
+  readonly nets = new THREE.Group();
+  readonly crowd: Crowd;
 
   private sky: Uniforms;
   private ground: Uniforms;
@@ -190,7 +197,7 @@ export class World {
   private beams: THREE.MeshBasicMaterial;
   private lanternMat: THREE.MeshBasicMaterial;
   private lanternGlow: THREE.PointsMaterial;
-  private balloons: { id: TargetId; group: THREE.Group; line: THREE.Line; popped: number }[] = [];
+  private balloons: { id: TargetId; group: THREE.Group; banner: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshLambertMaterial>; line: THREE.Line; popped: number }[] = [];
   private bell = new THREE.Group();
   private drum = new THREE.Group();
   private neko = new THREE.Group();
@@ -215,6 +222,8 @@ export class World {
   private color = new THREE.Color();
   private dummy = new THREE.Object3D();
   private wheelSpin = 0;
+  private houses: { x: number; z: number; cos: number; sin: number; w: number; d: number; h: number; gable: number }[] = [];
+  private trees: [number, number, number][] = [];
 
   constructor(private font: string) {
     const { scene } = this;
@@ -241,6 +250,8 @@ export class World {
     this.addMountains();
     this.addFence();
     this.addNets();
+    this.crowd = new Crowd(this.lit);
+    scene.add(this.crowd.group);
     this.addTown();
     this.addTrees();
     this.addNumbers();
@@ -393,14 +404,15 @@ export class World {
       const net = new THREE.Mesh(g, mat);
       net.position.copy(from).lerp(to, 0.5).setY(h / 2);
       net.rotation.y = -Math.atan2(to.z - from.z, to.x - from.x);
-      this.scene.add(net);
+      this.nets.add(net);
       for (let i = 0; i <= 8; i += 1) {
         const p = from.clone().lerp(to, i / 8);
         b.cyl(0.13, 0.17, h, "#3d6d5b", { x: p.x, y: h / 2, z: p.z }, 8);
       }
       b.bar([from.x, h, from.z], [to.x, h, to.z], 0.06, "#3d6d5b");
     }
-    this.scene.add(new THREE.Mesh(b.build(), this.lit));
+    this.nets.add(new THREE.Mesh(b.build(), this.lit));
+    this.scene.add(this.nets);
   }
 
   /* ---------- 町 ---------- */
@@ -445,6 +457,7 @@ export class World {
         solid.at(x, 0, z, ry);
         lights.at(x, 0, z, ry);
         snow.at(x, 0, z, ry);
+        this.houses.push({ x, z, cos: Math.cos(ry), sin: Math.sin(ry), w: w / 2 + 0.6, d: d / 2 + 0.7, h, gable: tall ? 0 : 2.7 });
         solid.box(w, h, d, wall, { y: h / 2 });
         if (tall) {
           solid.box(w + 0.5, 0.6, d + 0.5, roof, { y: h + 0.2 });
@@ -520,12 +533,13 @@ export class World {
     const sides = [targetOf("daruma").pos, targetOf("tako").pos];
     for (let i = 0; i < 92; i += 1) {
       const a = -1.32 + (i / 91) * 2.64 + (rand(i + 40) - 0.5) * 0.02;
-      const r = fenceAt(a) + 5.5 + rand(i + 60) * 7;
+      const r = fenceAt(a) + standDepth(a) + 4.2 + rand(i + 60) * 7;
       const x = Math.sin(a) * r;
       const z = -Math.cos(a) * r;
       if (Math.abs(x) < 17 || Math.hypot(x - neko.x, z - neko.z) < 10 || Math.hypot(x - wheel.x, z - wheel.z) < 13 || sides.some((p) => Math.hypot(x - p.x, z - p.z) < 10.5)) continue;
       spots.push([x, z, 0.72 + rand(i + 20) * 0.55]);
     }
+    this.trees = spots;
     this.treeMat.onBeforeCompile = (s) => {
       s.uniforms.uTip = this.treeTip;
       s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying float vHigh;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvHigh = smoothstep(2.0, 7.4, position.y) * 0.72 + max(normal.y, 0.0) * 0.36;");
@@ -625,15 +639,17 @@ export class World {
     return bulbs;
   }
 
-  /** 柵の上に、ずらりと並ぶちょうちん */
+  /** 客席のうしろに、ずらりと並ぶちょうちん */
   private addLanterns(): THREE.InstancedMesh {
     const geo = new THREE.CylinderGeometry(0.62, 0.62, 1.5, 14, 1, true);
     const at: THREE.Vector3[] = [];
     for (let i = 0; i < 58; i += 1) {
       const a = -1.02 + (i / 57) * 2.04;
-      const r = fenceAt(a) - 0.4;
-      if (Math.abs(Math.sin(a) * r) < 15) continue;
-      at.push(new THREE.Vector3(Math.sin(a) * r, FENCE_HEIGHT + 1.35 + Math.abs(Math.sin(i * 0.55)) * 0.7, -Math.cos(a) * r));
+      const r = fenceAt(a) + standDepth(a) + 0.1;
+      const x = Math.sin(a) * r;
+      const z = -Math.cos(a) * r;
+      if (Math.abs(x) < 15 || (["daruma", "tako"] as const).some((id) => Math.hypot(x - targetOf(id).pos.x, z - targetOf(id).pos.z) < 9)) continue;
+      at.push(new THREE.Vector3(x, FENCE_HEIGHT + 0.45 + standDepth(a) * 0.66 + Math.abs(Math.sin(i * 0.55)) * 0.7, z));
     }
     const mesh = new THREE.InstancedMesh(geo, this.lanternMat, at.length);
     at.forEach((p, i) => {
@@ -934,14 +950,14 @@ export class World {
       const skirt = new Builder();
       skirt.cyl(0.9, 0.5, 1.1, a, { y: -t.r - 0.6 }, 14);
       group.add(ball, new THREE.Mesh(skirt.build(), this.lit));
-      const banner = new THREE.Mesh(new THREE.PlaneGeometry(3, 12), new THREE.MeshLambertMaterial({ map: bannerTexture(text, a === "#e8463a" ? "#fff8ea" : "#d8342c", a === "#e8463a" ? "#d8342c" : "#fff3c9", this.font), side: THREE.DoubleSide }));
+      const banner = new THREE.Mesh(new THREE.PlaneGeometry(3, 12), new THREE.MeshLambertMaterial({ map: bannerTexture(text, a === "#e8463a" ? "#fff8ea" : "#d8342c", a === "#e8463a" ? "#d8342c" : "#fff3c9", this.font), side: THREE.DoubleSide, transparent: true }));
       banner.position.y = -t.r - 7.6;
       group.add(banner);
       group.rotation.y = Math.atan2(-t.pos.x, -t.pos.z);
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: "#f3efe4", transparent: true, opacity: 0.6 }));
       line.frustumCulled = false;
       this.scene.add(group, line);
-      this.balloons.push({ id, group, line, popped: -99 });
+      this.balloons.push({ id, group, banner, line, popped: -99 });
     }
   }
 
@@ -1033,10 +1049,13 @@ export class World {
       b.bar([s * 1.62, 3.66, z], [s * 1.62, 3.66, 4], 0.05, "#3d6d5b");
     }
     b.bar([-1.62, 3.68, z], [1.62, 3.68, z], 0.075, "#3d6d5b", 10);
-    // ホームベース
+    const poles = b.build();
+    // ホームベース（わくを消しても、のこる）
     const base = new THREE.Shape([[-0.216, 0], [0.216, 0], [0.216, 0.216], [0, 0.432], [-0.216, 0.216]].map(([x, y]) => new THREE.Vector2(x, y)));
     b.add(new THREE.ExtrudeGeometry(base, { depth: 0.03, bevelEnabled: false }), "#fdfcf6", { y: 0.035, rx: Math.PI / 2 });
-    this.cage.add(new THREE.Mesh(b.build(), this.lit));
+    const plate = b.build();
+    this.cage.add(new THREE.Mesh(poles, this.lit));
+    this.scene.add(new THREE.Mesh(plate, this.lit));
     const net = new THREE.MeshBasicMaterial({ map: netTexture(), transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, color: "#e4efe9" });
     for (const s of [-1, 1]) {
       const g = new THREE.PlaneGeometry(8, 3.6);
@@ -1058,6 +1077,28 @@ export class World {
       this.cage.add(l, s);
     }
     this.scene.add(this.cage);
+  }
+
+  /** その場所で、上から落ちてきた球が当たる高さ */
+  topAt(x: number, z: number): Top {
+    const stand = standHeight(x, z);
+    if (stand) return { y: stand + 1.1, kind: "stand" };
+    let top: Top = { y: 0.05, kind: "ground" };
+    for (const o of this.houses) {
+      const dx = x - o.x;
+      const dz = z - o.z;
+      const lx = dx * o.cos - dz * o.sin;
+      const lz = dx * o.sin + dz * o.cos;
+      if (Math.abs(lx) > o.w || Math.abs(lz) > o.d) continue;
+      const y = o.h + 0.5 + o.gable * (1 - Math.abs(lz) / o.d);
+      if (y > top.y) top = { y, kind: "roof" };
+    }
+    for (const [tx, tz, s] of this.trees) {
+      const d = Math.hypot(x - tx, z - tz) / (3.1 * s);
+      const y = d < 1 ? (4.2 + 2.8 * Math.sqrt(1 - d * d)) * s : 0;
+      if (y > top.y) top = { y, kind: "tree" };
+    }
+    return top;
   }
 
   /** マシンの前の札 */
@@ -1163,7 +1204,8 @@ export class World {
     for (const m of this.smoke) m.material.color.copy(t.cloudLit);
   }
 
-  update(time: number, dt: number): void {
+  update(time: number, dt: number, cam: THREE.Vector3): void {
+    this.crowd.update(time, dt);
     this.sky.uTime!.value = time;
     this.ground.uTime!.value = time;
     for (const c of this.clouds) {
@@ -1205,6 +1247,9 @@ export class World {
       b.group.scale.setScalar(Math.max(0.01, size));
       b.group.position.set(p.x, p.y, p.z);
       b.group.rotation.z = Math.sin(time * 0.7 + t.pos.x) * 0.05;
+      // 追いかけるカメラの目の前に来た幕は、すきとおらせる（球がかくれないように）
+      const near = Math.hypot(cam.x - p.x, (cam.y - p.y + t.r + 7.6) * 0.6, cam.z - p.z);
+      b.banner.material.opacity = Math.min(1, Math.max(0.08, (near - 11) / 9));
       const at = b.line.geometry.attributes.position as THREE.BufferAttribute;
       at.setXYZ(0, p.x, size > 0.5 ? p.y - (t.r + 13.6) * size : 0.4, p.z);
       at.setXYZ(1, t.pos.x, 0, t.pos.z);

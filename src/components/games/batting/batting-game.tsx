@@ -5,19 +5,19 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { batOf } from "@/lib/games/batting/bats";
 import { CAGES, cageOf, cagePitches, dailyOf, DERBY_MEDALS, derbyPitch, derbyWindow, type Cage, type CageId, type ThemeId } from "@/lib/games/batting/cages";
 import { DERBY_OUTS, DERBY_OUTS_EASY, GAME_BALLS, targetOf } from "@/lib/games/batting/config";
-import { dailyStreak, emptySave, oldSaveKey, parseSave, recordGame, saveKey, shownMedal, STAMPS, stringifySave, type GameMode, type SaveData } from "@/lib/games/batting/progress";
+import { countHomers, dailyStreak, emptySave, oldSaveKey, parseSave, recordGame, saveKey, shownMedal, STAMPS, stringifySave, sumPoints, type GameMode, type Medal, type SaveData } from "@/lib/games/batting/progress";
 import { formatPoints } from "@/lib/games/batting/score";
 import type { SwingId } from "@/lib/games/batting/swings";
 import type { BallResult, BatId } from "@/lib/games/batting/types";
 import { lockPageScroll } from "@/lib/scroll-lock";
 import { BattingAudio } from "./audio";
 import styles from "./batting.module.css";
-import type { BattingEngine, EngineEvents, Plan } from "./engine";
-import { hitWord, Hud, type HudState } from "./hud";
+import type { BattingEngine, EngineEvents, Plan, ReplayInfo } from "./engine";
+import { hitWord, Hud, ReplayView, type HudState } from "./hud";
 import type { DogPictures } from "./poses";
 import { ResultCard, type Finished } from "./result";
 import { BatSheet, HowSheet, SettingsSheet, StampSheet, Volumes } from "./sheets";
-import { BatPicture, Icon, MedalRow, Sheet } from "./ui";
+import { BatPicture, Icon, MEDAL_NAME, MedalRow, Sheet } from "./ui";
 
 type Screen = "loading" | "lobby" | "play" | "result" | "broken";
 type SheetId = "bats" | "stamps" | "settings" | "how" | "pause" | null;
@@ -41,8 +41,11 @@ const MODES: { id: GameMode; name: string }[] = [
 const themeOf = (mode: GameMode, cage: Cage, today: string): ThemeId => (mode === "derby" ? "matsuri" : mode === "daily" ? dailyOf(today, GAME_BALLS).cage.theme : cage.theme);
 const plateOf = (mode: GameMode, cage: Cage): string => (mode === "derby" ? "ダービー" : cage.unit === "km/h" ? `${cage.label}km/h` : cage.label);
 
-function firstHud(plan: Plan, windText: string): HudState {
-  return { title: plan.title, mode: plan.mode, count: plan.count, outs: plan.outs, aim: plan.aim, swing: plan.swing, index: 0, pitch: null, released: false, balls: [], word: null, call: null, shout: null, slip: null, flying: false, holding: false, windText };
+/** メダルの点（ダービーは本数）。日替わりには、メダルがない */
+const goalsOf = (mode: GameMode, cage: CageId): readonly number[] | null => (mode === "derby" ? DERBY_MEDALS : mode === "cage" ? cageOf(cage).medals : null);
+
+function firstHud(plan: Plan, cage: CageId, windText: string): HudState {
+  return { goals: goalsOf(plan.mode, cage), title: plan.title, mode: plan.mode, count: plan.count, outs: plan.outs, aim: plan.aim, swing: plan.swing, index: 0, pitch: null, released: false, balls: [], word: null, call: null, shout: null, slip: null, flying: false, holding: false, windText };
 }
 
 export function BattingGame({ userId, today, dogs }: { userId: string; today: string; dogs: DogPictures }) {
@@ -54,6 +57,12 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
   const [finished, setFinished] = useState<Finished | null>(null);
   const [pictures, setPictures] = useState<Map<BatId, string>>(new Map());
   const [newcomer, setNewcomer] = useState(false);
+  /** 「きょうの1本」を見せているとき */
+  const [replay, setReplay] = useState<ReplayInfo | null>(null);
+  /** リプレイを、もう一度見られるか */
+  const [again, setAgain] = useState(false);
+  /** 結果のカードから、もう一度見ている */
+  const [watching, setWatching] = useState(false);
 
   const canvas = useRef<HTMLCanvasElement>(null);
   const engine = useRef<BattingEngine | null>(null);
@@ -116,7 +125,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
           font,
           audio: sound,
           calm: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-          events: { onIntro: call("onIntro"), onReady: call("onReady"), onRelease: call("onRelease"), onSwing: call("onSwing"), onHold: call("onHold"), onStyle: call("onStyle"), onHit: call("onHit"), onDistance: call("onDistance"), onOver: call("onOver"), onTarget: call("onTarget"), onResult: call("onResult"), onClear: call("onClear"), onDone: call("onDone"), onLost: call("onLost") },
+          events: { onIntro: call("onIntro"), onReady: call("onReady"), onRelease: call("onRelease"), onSwing: call("onSwing"), onHold: call("onHold"), onStyle: call("onStyle"), onHit: call("onHit"), onDistance: call("onDistance"), onOver: call("onOver"), onTarget: call("onTarget"), onResult: call("onResult"), onClear: call("onClear"), onDone: call("onDone"), onReplay: call("onReplay"), onEnd: call("onEnd"), onLost: call("onLost") },
         });
         engine.current = made;
         const firstCage = cageOf(first.cage);
@@ -165,7 +174,9 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     setNewcomer(!saveRef.current.seen);
     setSheet(null);
     setFinished(null);
-    setHud(firstHud(next.plan, next.windText));
+    setHud(firstHud(next.plan, next.cage, next.windText));
+    setReplay(null);
+    setWatching(false);
     setScreen("play");
     engine.current?.start(next.plan);
   }, []);
@@ -200,6 +211,8 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     planRef.current = null;
     setSheet(null);
     setHud(null);
+    setReplay(null);
+    setWatching(false);
     setFinished(null);
     audio.current?.setPaused(false);
     engine.current?.setPaused(false);
@@ -220,22 +233,23 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     engine.current?.setPaused(false);
   }, []);
 
-  const finish = useCallback(
+  /** 記録をのこす（リプレイのとちゅうでやめても、きえないように、おわったらすぐ） */
+  const record = useCallback(
     (balls: BallResult[]) => {
       const now = planRef.current;
       if (!now) return;
       const report = recordGame(saveRef.current, { mode: now.plan.mode, cage: now.cage, date: today, balls });
       update(() => ({ ...report.save, seen: true }));
       setFinished((f) => ({ key: (f?.key ?? 0) + 1, mode: now.plan.mode, cage: now.cage, title: now.plan.mode === "derby" ? "ホームランダービー" : now.plan.mode === "daily" ? `きょうの20球（${cageOf(now.cage).name}）` : now.plan.title, aim: now.plan.aim, balls, report }));
-      planRef.current = null;
-      setHud(null);
-      setSheet(null);
-      audio.current?.setPaused(false);
-      engine.current?.setPaused(false);
-      setScreen("result");
     },
     [today, update],
   );
+
+  const watch = useCallback(() => {
+    audio.current?.tap();
+    setWatching(true);
+    engine.current?.startReplay();
+  }, []);
 
   // エンジンからの知らせ
   useEffect(() => {
@@ -243,7 +257,10 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     const change = (part: Partial<HudState>) => setHud((h) => (h ? { ...h, ...part } : h));
     eventsRef.current = {
       onIntro: () => change({ shout: { id: id(), text: "プレイボール！" } }),
-      onReady: (index, pitch) => change({ index, pitch, released: false }),
+      onReady: (index, pitch) => {
+        const count = planRef.current?.plan.count;
+        change({ index, pitch, released: false, ...(count && index === count - 1 ? { shout: { id: id(), text: "ラスト1球！" } } : null) });
+      },
       onRelease: () => change({ released: true, shout: null }),
       // はじめての人への案内だけに使う
       onHold: (on) => !saveRef.current.seen && change({ holding: on }),
@@ -258,17 +275,33 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
       },
       onOver: () => change({ shout: { id: id(), text: "はいったー！" } }),
       onTarget: (t) => change({ shout: { id: id(), text: targetOf(t).shout } }),
-      onResult: (result, slip, all) => change({ call: { id: id(), result, slip }, slip: result.err === null ? null : { id: id(), slip }, balls: [...all], flying: false, ...(result.wide ? { shout: { id: id(), text: "広角打法！" } } : null), word: result.kind === "miss" ? { id: id(), text: "ブンッ", power: 0.3 } : null }),
+      onResult: (result, slip, all) => {
+        const now = planRef.current;
+        const goals = now ? goalsOf(now.plan.mode, now.cage) : null;
+        const value = (balls: readonly BallResult[]) => (now?.plan.mode === "derby" ? countHomers(balls) : sumPoints(balls));
+        const reached = (balls: readonly BallResult[]) => goals?.filter((g) => value(balls) >= g).length ?? 0;
+        const medal = reached(all);
+        const fresh = medal > reached(all.slice(0, -1)) ? (medal as Medal) : 0;
+        if (fresh) audio.current?.chime(fresh - 1, 0.2);
+        change({ call: { id: id(), result, slip, medal: fresh }, slip: result.err === null ? null : { id: id(), slip }, balls: [...all], flying: false, ...(result.wide || fresh ? { shout: { id: id(), text: fresh ? `${MEDAL_NAME[fresh]}！` : "広角打法！" } } : null), word: result.kind === "miss" ? { id: id(), text: "ブンッ", power: 0.3 } : null });
+      },
       onClear: () => change({ word: null, call: null, shout: null, flying: false }),
       onDone: (balls) => {
-        const mine = planRef.current;
         change({ shout: { id: id(), text: "おつかれさま！" }, pitch: null });
-        // 待っているあいだに「はじめから」や「打席をえらぶ」を押されたら、その結果は出さない
-        window.setTimeout(() => mine && planRef.current === mine && finish(balls), 900);
+        record(balls);
+      },
+      onReplay: setReplay,
+      onEnd: (more) => {
+        planRef.current = null;
+        setAgain(more);
+        setWatching(false);
+        setHud(null);
+        setSheet(null);
+        setScreen("result");
       },
       onLost: () => setScreen("broken"),
     };
-  }, [finish, pickSwing]);
+  }, [record, pickSwing]);
 
   // 画面をはなれたら、自動でひとやすみ
   useEffect(() => {
@@ -310,7 +343,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
   return (
     <div className={styles.game} data-screen={screen}>
       <canvas ref={canvas} className={styles.canvas} aria-hidden="true" />
-      {screen === "play" ? (
+      {screen === "play" || watching ? (
         <div
           className={styles.surface}
           role="application"
@@ -374,8 +407,9 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
         />
       ) : null}
 
-      {screen === "play" && hud ? <Hud s={hud} distance={distance} onPause={pause} onSwing={pickSwing} newcomer={newcomer} /> : null}
-      {screen === "result" && finished ? <ResultCard key={finished.key} f={finished} audio={audio.current} pictures={pictures} onAgain={start} onLobby={toLobby} /> : null}
+      {screen === "play" && hud && !replay ? <Hud s={hud} distance={distance} onPause={pause} onSwing={pickSwing} newcomer={newcomer} /> : null}
+      {replay ? <ReplayView info={replay} distance={distance} onSkip={() => engine.current?.skipReplay()} /> : null}
+      {screen === "result" && finished ? <ResultCard key={finished.key} f={finished} audio={audio.current} pictures={pictures} hidden={watching} onWatch={again ? watch : null} onAgain={start} onLobby={toLobby} /> : null}
 
       {sheet === "bats" ? (
         <BatSheet
