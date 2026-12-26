@@ -62,7 +62,7 @@ export function meet(s: SwingInput): Contact | null {
   // バットは、下からすくい上げるように回る。早いほど上がり、おそいほど低くなる
   const rise = -n * (s.mode === "self" ? 6 : 12);
 
-  const la = clamp(10.6 + 480 * dy + rise + s.swing.lift, -38, 78);
+  const la = clamp(26.92 + 480 * (dy - BEST_DY) + rise + s.swing.lift, -38, 78);
   // すこしのずれでも、左右にはしっかり散る
   const spray = side * Math.sign(n) * Math.abs(n) ** 0.82 * 45 + clamp(dx * side * 26, -6, 6);
 
@@ -70,7 +70,7 @@ export function meet(s: SwingInput): Contact | null {
   const qt = Math.max(0, 1 - 0.5 * Math.abs(off) ** 2.5);
   // 先っぽや根もとに当たると、つまって飛ばない。しんの広いバットほど、がまんがきく
   const qx = 1 - 0.55 * (dx / ((dx > 0 ? TIP_REACH : GRIP_REACH) * wide)) ** 2;
-  const [mid, deep] = s.mode === "self" ? [0.022, 0.0855] : [0.014, 0.14];
+  const [mid, deep] = s.mode === "self" ? [BEST_DY - 0.012, 0.0855] : [BEST_DY - 0.02, 0.14];
   const qy = 1 - 0.5 * ((dy - mid) / (deep * wide)) ** 2;
   const quality = clamp(qt * qx * qy, 0.12, 1);
   // しんの、まんまんなかで打つと、ぐんと伸びる

@@ -63,12 +63,13 @@ function swing(pitch, err, { mode = "auto", aim = { x: 0, y: 0 }, window = 1, ba
   return { contact, flight: F.fly(contact.launch, from, { wind, clock }) };
 }
 
-/** 腕前：タイミングのぶれ（秒）・くせ・ミートのぶれ（m）・見のがし・コースに合わせてタイミングを変えられるか（0〜1） */
+/** 腕前：タイミングのぶれ（秒）・くせ・ミートのぶれ（m）・見のがし・コースに合わせてタイミングを変えられるか（0〜1）・
+ *  球のすこし下をねらえるか（0 は、見えているバットのまんなかに合わせる） */
 const SKILLS = {
-  はじめて: { sd: 0.05, bias: 0.012, aim: 0.048, pass: 0.03, course: 0 },
-  ふつう: { sd: 0.032, bias: 0.004, aim: 0.032, pass: 0.01, course: 0.3 },
-  じょうず: { sd: 0.021, bias: 0, aim: 0.021, pass: 0, course: 0.65 },
-  名人: { sd: 0.013, bias: 0, aim: 0.013, pass: 0, course: 0.9 },
+  はじめて: { sd: 0.05, bias: 0.012, aim: 0.048, pass: 0.03, course: 0, low: 0 },
+  ふつう: { sd: 0.032, bias: 0.004, aim: 0.032, pass: 0.01, course: 0.3, low: 0.5 },
+  じょうず: { sd: 0.021, bias: 0, aim: 0.021, pass: 0, course: 0.65, low: 0.8 },
+  名人: { sd: 0.013, bias: 0, aim: 0.013, pass: 0, course: 0.9, low: 1 },
 };
 
 /** 速い球・曲がる球ほど、ぶれる */
@@ -83,7 +84,7 @@ function playPitch(pitch, skill, rng, opts) {
   const pull = Math.min(0.5, late * 5);
   const mid = (C.ZONE.low + C.ZONE.high) / 2;
   const x = pitch.x * (1 - pull) + gauss(rng) * late * 1.3;
-  const y = pitch.y + (mid - pitch.y) * pull - C.BEST_DY + gauss(rng) * late;
+  const y = pitch.y + (mid - pitch.y) * pull - C.BEST_DY * skill.low + gauss(rng) * late;
   const aim = { x, y };
   return { err, out: swing(pitch, err, { ...opts, aim, clock: rng() * 100 }) };
 }
@@ -197,7 +198,8 @@ function verify() {
         if (c && Math.abs(tip) > 0.15) ok(c.launch.ev < hit(0, up).launch.ev, `${b.name}：はしに当たったほうが強い`);
       }
       ok(hit(0, C.BEST_DY).just, `${b.name}：しんで打ってもジャストにならない`);
-      ok(hit(0, Math.min(0.065, reach - 0.002)).launch.la > hit(0, C.BEST_DY).launch.la && hit(0, -0.03).launch.la < 5, `${b.name}：球の下をたたくと上がり、上をたたくところがるはず`);
+      ok(hit(0, Math.min(0.065, reach - 0.002)).launch.la > hit(0, C.BEST_DY).launch.la && hit(0, C.BEST_DY - 0.06).launch.la < 5, `${b.name}：球の下をたたくと上がり、上をたたくところがるはず`);
+      ok(hit(0, 0).launch.la > 10 && hit(0, 0).launch.la < hit(0, C.BEST_DY).launch.la && hit(0, 0).quality > 0.8, `${b.name}：見えているバットのまんなかで打っても、いい当たりにならない`);
     }
   });
 
@@ -238,7 +240,7 @@ function verify() {
     for (const mode of ["self", "auto"]) {
       const left = new Set(C.TARGETS.map((t) => t.id));
       // かんたんは球の高さ、ねらって打つは、バットをどれだけ下に通すかで、角度が変わる
-      const heights = mode === "auto" ? [0.77, 0.64, 0.9, 0.5, 1.04] : [0.034, 0.02, 0.05, 0.006, 0.062, -0.008];
+      const heights = mode === "auto" ? [0.77, 0.64, 0.9, 0.5, 1.04] : [0, -0.014, 0.016, -0.028, 0.028, -0.042].map((d) => C.BEST_DY + d);
       search: for (const x of [0, -0.2, 0.2]) for (const speed of [110, 70, 150]) for (const h of heights) for (let i = -TRY; i <= TRY; i += 1) for (let c = 0; c < 3; c += 1) {
         const y = mode === "auto" ? h : 0.77;
         const r = swing({ kind: "straight", speed, x, y, gold: false }, (i / TRY) * (x ? 0.95 : 0.5) * C.FAIR_WINDOW, { mode, aim: { x, y: y - h }, clock: c * 5.7 + i });

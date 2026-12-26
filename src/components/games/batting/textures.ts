@@ -522,49 +522,6 @@ export class ScoreBoard {
   }
 }
 
-/** バットのしん（ねらうところ）。黄色い輪と十字 */
-export function sweetTexture(): THREE.CanvasTexture {
-  return canvasTexture(512, 256, (c, w, h) => {
-    const x = w / 2;
-    const y = h / 2;
-    const oval = (k: number) => {
-      c.beginPath();
-      c.ellipse(x, y, x * k, y * k, 0, 0, Math.PI * 2);
-    };
-    oval(0.9);
-    c.fillStyle = "rgba(255,225,77,.12)";
-    c.fill();
-    for (const [color, width] of [["rgba(28,26,20,.8)", 26], ["#ffe14d", 14]] as const) {
-      oval(0.9);
-      c.strokeStyle = color;
-      c.lineWidth = width;
-      c.stroke();
-    }
-    // 十字。まんなかは、球が見えるようにあけておく
-    c.lineCap = "round";
-    for (const [color, width] of [["rgba(255,255,255,.75)", 17], ["#1c1a14", 8]] as const) {
-      c.strokeStyle = color;
-      c.lineWidth = width;
-      c.beginPath();
-      for (const s of [-1, 1]) {
-        c.moveTo(x + s * x * 0.98, y);
-        c.lineTo(x + s * x * 0.16, y);
-        c.moveTo(x, y + s * y * 0.94);
-        c.lineTo(x, y + s * y * 0.32);
-      }
-      c.stroke();
-    }
-    c.save();
-    c.translate(x, y);
-    c.rotate(Math.PI / 4);
-    c.fillStyle = "#1c1a14";
-    c.fillRect(-15, -15, 30, 30);
-    c.fillStyle = "#ffffff";
-    c.fillRect(-8, -8, 16, 16);
-    c.restore();
-  });
-}
-
 /** 球が通ったところ（空振り・見のがしのあとだけ出す） */
 export function spotTexture(): THREE.CanvasTexture {
   return canvasTexture(128, 128, (c, w) => {

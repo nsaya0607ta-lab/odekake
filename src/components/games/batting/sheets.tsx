@@ -236,8 +236,6 @@ function AimPicture({ hand }: { hand: Hand }) {
       </g>
       <circle cx="160" cy="59" r="11" fill="#fff" stroke="#17302c" strokeWidth="2" />
       <path d="M153 51q5 8 0 16M167 51q-5 8 0 16" fill="none" stroke="#e0402f" strokeWidth="2" />
-      <ellipse cx="160" cy="59" rx="33" ry="15" fill="none" stroke="#17302c" strokeWidth="6" />
-      <ellipse cx="160" cy="59" rx="33" ry="15" fill="none" stroke="#ffe14d" strokeWidth="3.500" />
       <g fill="#ffe3cf" stroke="#17302c" strokeWidth="2.500" strokeLinejoin="round">
         <path d="M151 152v-52q0-9 9-9t9 9v30q12-1 20 5 5 4 5 17Z" />
       </g>
@@ -254,7 +252,7 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
           <AimPicture hand={save.hand} />
           <p>ストライクゾーンに指をおくと、バットが横切る形が出ます。球がマシンをはなれると、来る場所に白い球のしるしが出るので、指をすべらせて合わせ、来た瞬間にはなします。</p>
           <p>
-            見えている形に球が重なれば当たり。<b>黄色い輪のまんなか</b>で打つと、いちばん飛びます。球の上をたたくとゴロ、下をたたきすぎると高いフライです。
+            見えている形に球が重なれば当たり。まんなかに合わせると、するどいライナー。<b>球のすこし下</b>をたたくと、高く遠くへ飛びます。上をたたくとゴロ、下すぎると高いフライです。
           </p>
         </li>
         <li>

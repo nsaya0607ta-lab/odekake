@@ -49,7 +49,7 @@ export const GRIP_REACH = 0.42;
 /** 当たる瞬間のバットは、先のほうがすこし下がっている（1m で何 m 下がるか） */
 export const BAT_TILT = 0.1;
 /** いちばん飛ぶ、上下のずれ（球の少し下をたたく。m） */
-export const BEST_DY = 0.034;
+export const BEST_DY = 0.02;
 /** 「かんたん」（タイミングだけ）で打つとき、点にかける倍率 */
 export const EASY_RATE = 1 / 3;
 
