@@ -10,6 +10,7 @@ import type { BatSpec } from "@/lib/games/batting/bats";
 import type { ThemeId } from "@/lib/games/batting/cages";
 import { BEST_DY, DOG_HOME, DOG_REACT, DOG_SPEED, fenceAt, SWING_LEAD, targetOf, targetPos, TOUCH_RATIO, ZONE } from "@/lib/games/batting/config";
 import { bestTiming, fairWindow, gapOf, meet, reachY } from "@/lib/games/batting/contact";
+import { aimBeforeLift, KEEP, type FingerStep } from "@/lib/games/batting/finger";
 import { fly, flightAt } from "@/lib/games/batting/flight";
 import { markAt, PITCH_KINDS, pitchAt, pitchTime } from "@/lib/games/batting/pitch";
 import { derbyOuts, isGrand, NEW_RUN, scoreHit, scoreMiss, type Run } from "@/lib/games/batting/score";
@@ -107,11 +108,6 @@ const TALL_LOOK_Y = -1.6;
  * 画面の大きさではなく指の動きで決めるので、どの端末でも同じ手ごたえになる
  */
 const SLIDE = { meter: 0.0034, slow: 1, fast: 1.75, from: 40, to: 380 };
-/**
- * 指をはなすとき、ふれている面がすこしずれて、ねらいまで動くのを消す。
- * 止まっていた指（still ms のあいだに 2px より動いていない）が、はなす前の time ms に slip px までだけ動いたら、ずれと見なす
- */
-const LIFT = { time: 40, still: 70, slip: 6 };
 /** カメラがとびこえるもの：[x, z, 高さ, この近さまでは高く, この遠さからは気にしない] */
 const TALL = [[-15.5, -60.5, 19.5, 8, 24], [17, -60, 21.5, 8, 24], [0.6, -18.2, 4.6, 2.4, 9]] as const;
 
@@ -223,7 +219,9 @@ export class BattingEngine {
   private swungAim = { ...AIM_HOME };
   private readonly markPos = { x: 0, y: 0 };
   /** おいている指。speed は指の速さ（px/秒）。trail は、すこし前のねらい。skip は、まえの打球を早送りするために押した指 */
-  private drag: { id: number; x: number; y: number; at: number; speed: number; mouse: boolean; skip: boolean; trail: { at: number; x: number; y: number; aimX: number; aimY: number }[] } | null = null;
+  private drag: { id: number; x: number; y: number; at: number; speed: number; mouse: boolean; skip: boolean; trail: FingerStep[] } | null = null;
+  /** リプレイをとばす指。ふれた瞬間に画面を切りかえると、その指のスワイプを止められない（guard.ts）ので、はなしたときにとばす */
+  private skipper: number | null = null;
   /** マウス・矢印キーでねらっている（ふれていなくても、バットの形を出す） */
   private steady = false;
   private held = false;
@@ -470,7 +468,7 @@ export class BattingEngine {
   pointerDown(id: number, x: number, y: number, stamp: number, mouse: boolean): void {
     if (this.paused || !this.plan) return;
     if (this.replay) {
-      this.skipReplay();
+      this.skipper = id;
       return;
     }
     const over = this.phase === "follow" || this.phase === "after";
@@ -501,7 +499,7 @@ export class BattingEngine {
     }
     const ms = Math.max(1, stamp - d.at);
     d.trail.push({ at: d.at, x: d.x, y: d.y, aimX: this.aim.x, aimY: this.aim.y });
-    while (d.trail.length > 1 && d.trail[1]!.at <= stamp - LIFT.time - LIFT.still) d.trail.shift();
+    while (d.trail.length > 1 && d.trail[1]!.at <= stamp - KEEP) d.trail.shift();
     d.speed += ((Math.hypot(x - d.x, y - d.y) / ms) * 1000 - d.speed) * Math.min(1, ms / 40);
     const k = SLIDE.meter * (SLIDE.slow + (SLIDE.fast - SLIDE.slow) * smooth(clamp((d.speed - SLIDE.from) / (SLIDE.to - SLIDE.from), 0, 1)));
     this.setAim(this.aim.x + (x - d.x) * k, this.aim.y - (y - d.y) * k);
@@ -510,19 +508,21 @@ export class BattingEngine {
     d.at = stamp;
   }
 
-  /** 指をはなすときの小さなずれなら、はなす前のねらいにもどす */
+  /** 指をはなすときのずれや、はらう動きなら、そのまえのねらいにもどす */
   private settle(stamp: number): void {
     const d = this.drag!;
-    if (d.mouse || !d.trail.length || d.at <= stamp - LIFT.time) return;
-    const back = (ms: number) => d.trail.findLast((t) => t.at <= stamp - ms) ?? d.trail[0]!;
-    const before = back(LIFT.time);
-    const early = back(LIFT.time + LIFT.still);
-    const still = Math.hypot(before.x - early.x, before.y - early.y) <= 2;
-    if (still && Math.hypot(d.x - before.x, d.y - before.y) <= LIFT.slip) this.setAim(before.aimX, before.aimY);
+    if (d.mouse) return;
+    const before = aimBeforeLift([...d.trail, { at: d.at, x: d.x, y: d.y, aimX: this.aim.x, aimY: this.aim.y }], stamp);
+    if (before) this.setAim(before.x, before.y);
   }
 
   /** 指をはなした：振る */
   pointerUp(id: number, stamp: number, cancel: boolean): void {
+    if (this.skipper === id) {
+      this.skipper = null;
+      if (!cancel && !this.paused) this.skipReplay();
+      return;
+    }
     const d = this.drag;
     if (!d || d.id !== id) return;
     this.settle(stamp);

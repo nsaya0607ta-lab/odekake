@@ -48,6 +48,7 @@ const S = await load("score.ts");
 const B = await load("bats.ts");
 const R = await load("progress.ts");
 const W = await load("swings.ts");
+const H = await load("finger.ts");
 
 const [cmd = "verify", ...args] = process.argv.slice(2);
 const bat = B.batOf("wood");
@@ -234,6 +235,46 @@ function verify() {
       ok(hit(0, C.BEST_DY).just, `${b.name}：しんで打ってもジャストにならない`);
       ok(hit(0, Math.min(0.065, reach - 0.002)).launch.la > hit(0, C.BEST_DY).launch.la && hit(0, C.BEST_DY - 0.06).launch.la < 5, `${b.name}：球の下をたたくと上がり、上をたたくところがるはず`);
       ok(hit(0, 0).launch.la > 10 && hit(0, 0).launch.la < hit(0, C.BEST_DY).launch.la && hit(0, 0).quality > 0.8, `${b.name}：見えているバットのまんなかで打っても、いい当たりにならない`);
+    }
+  });
+
+  part("指：はなすときのずれ・はらう動きは消し、しるしを追う動き・合わせる動きは、そのまま", () => {
+    // path(t) は、時刻 t（ms）の指の場所。hz ごとに知らせが来て、end にはなす。ねらいは、指の動きの 0.0034 倍
+    const lift = (path, end, hz, late = 6) => {
+      const steps = [];
+      let seen = null;
+      for (let t = 0; t <= end - late; t += 1000 / hz) {
+        const [x, y] = path(t);
+        if (seen && Math.hypot(x - seen[0], y - seen[1]) < 0.3) continue;
+        seen = [x, y];
+        steps.push({ at: t, x, y, aimX: x * 0.0034, aimY: -y * 0.0034 });
+      }
+      const from = steps.findIndex((s) => s.at > end - H.KEEP);
+      const kept = steps.slice(Math.max(0, (from < 0 ? steps.length : from) - 1));
+      const last = kept.at(-1);
+      const aim = H.aimBeforeLift(kept, end);
+      return aim ? [aim.x / 0.0034, -aim.y / 0.0034] : [last.x, last.y];
+    };
+    const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const ease = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * k * (10 - 15 * k + 6 * k * k));
+    for (const hz of [60, 90, 120]) for (let deg = 0; deg < 360; deg += 30) {
+      const [ux, uy] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+      const tag = `${hz}Hz ${deg}度`;
+      // 止めていた指を、はらうようにはなす
+      for (const [ms, px] of [[40, 14], [50, 30], [60, 45], [75, 70]]) for (const phase of [0, 3, 7]) {
+        const end = 600 + phase;
+        const slide = (t) => 20 * ease(t / 200);
+        const got = lift((t) => { const f = Math.max(0, t - (end - ms)) / ms; return [slide(t) + ux * px * f * f ** 0.3, uy * px * f * f ** 0.3]; }, end, hz);
+        ok(gap(got, [20, 0]) <= Math.max(3, px * 0.16), `${tag} はらい${px}px/${ms}ms で ${gap(got, [20, 0]).toFixed(1)}px ずれた`);
+      }
+      // 小さなずれ
+      { const end = 600; const got = lift((t) => [ux * 5 * Math.max(0, (t - 565) / 35), uy * 5 * Math.max(0, (t - 565) / 35)], end, hz); ok(gap(got, [0, 0]) <= 1.5, `${tag} 小さなずれがのこった ${gap(got, [0, 0]).toFixed(1)}`); }
+      // しるしを追いながら、はなす（ずっと同じ速さ）。いまの場所のまま
+      for (const v of [60, 120, 200, 300]) { const end = 700; const got = lift((t) => [ux * v * (t / 1000), uy * v * (t / 1000)], end, hz); ok(gap(got, [ux * v * 0.694, uy * v * 0.694]) <= v / hz + 1, `${tag} 追う動き ${v}px/秒 が、もどされた`); }
+      // さっと合わせて、止めてはなす
+      for (const [ms, px] of [[110, 20], [130, 40], [180, 70]]) { const end = 600; const got = lift((t) => [ux * px * ease((t - (end - ms)) / ms), uy * px * ease((t - (end - ms)) / ms)], end, hz); ok(gap(got, [ux * px, uy * px]) <= 3, `${tag} 合わせた動き ${px}px/${ms}ms が、もどされた（${gap(got, [ux * px, uy * px]).toFixed(1)}px）`); }
+      // ふれて、すべらせて、そのまま打つ
+      for (const ms of [90, 140, 220]) { const got = lift((t) => [ux * 60 * (t / ms), uy * 60 * (t / ms)], ms, hz); ok(gap(got, [ux * 60, uy * 60]) <= (60 / ms) * (6 + 1000 / hz) + 1, `${tag} すべらせて打つ ${ms}ms が、もどされた`); }
     }
   });
 
