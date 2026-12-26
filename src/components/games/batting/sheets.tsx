@@ -327,6 +327,7 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
           <b>飛んだ距離が、点になる</b>
           <dl className={styles.points}>
             <div><dt>飛距離 1m</dt><dd>{POINTS.meter}点</dd></div>
+            <div><dt>柵をこえたぶん 1m<small>柵までは、1m {POINTS.meter}点のまま</small></dt><dd>{POINTS.over}点</dd></div>
             <div><dt>ホームラン</dt><dd>＋{formatPoints(POINTS.homer)}点</dd></div>
             <div><dt>ジャスト！</dt><dd>＋{POINTS.just}点</dd></div>
             <div><dt>広角打法（3つの向きへホームラン）</dt><dd>＋{formatPoints(POINTS.wide)}点</dd></div>

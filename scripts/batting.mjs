@@ -334,7 +334,16 @@ function verify() {
     });
     ok(balls.map((b) => b.wide).join() === "false,false,false,true,false" && run.ways.join() === "right", "広角打法の数えかた");
     ok(balls.map((b) => b.way).join() === "left,left,center,right,right", "向きの名前");
-    ok(balls[3].points === Math.round((110 * S.POINTS.meter + S.POINTS.homer) * 1.3 * 2) + S.POINTS.wide, "広角打法の点");
+    const over = (deg, carry) => Math.max(0, carry - C.fenceAt((deg * Math.PI) / 180));
+    ok(Math.abs(balls[3].points - (110 * S.POINTS.meter + over(25, 110) * (S.POINTS.over - S.POINTS.meter) + S.POINTS.homer) * 1.3 * 2 - S.POINTS.wide) <= 5, "広角打法の点");
+    // 柵をこえた先は、1m ごとに150点。柵までと、柵をこえなかった球は、1m 10点のまま
+    const far = (deg, carry, homer = true) => S.scoreHit({ ...pitch, gold: false }, contact, { ...shot(deg), homer, carry, land: { x: Math.sin((deg * Math.PI) / 180) * carry, z: -Math.cos((deg * Math.PI) / 180) * carry, t: 4 } }, 0, S.NEW_RUN, "self").result;
+    for (const deg of [-40, -20, 0, 20, 40]) {
+      const fence = C.fenceAt((deg * Math.PI) / 180);
+      ok(Math.abs(far(deg, fence).points - fence * S.POINTS.meter - S.POINTS.homer) <= 5, `${deg}度：柵ぎりぎりのホームランの点`);
+      for (const m of [1, 10, 30, 45]) ok(Math.abs(far(deg, fence + m).points - far(deg, fence).points - m * 150) <= 10 && near(S.overFence(far(deg, fence + m).land, fence + m), m), `${deg}度：柵を${m}m こえたぶんの点`);
+      ok(Math.abs(far(deg, fence - 2, false).points - (fence - 2) * S.POINTS.meter) <= 5, `${deg}度：柵をこえなかった球の点`);
+    }
     ok(S.derbyOuts([{ kind: "miss" }, { kind: "hit" }, ...balls.slice(0, 4)]) === 1 && S.derbyOuts([balls[3], { kind: "foul" }]) === 1, "ダービーのはずれの数えかた");
     ok(S.scoreMiss(pitch, 0.1, { streak: 5, ways: ["left"] }).run.ways.length === 1, "空振りで、打ち分けのしるしが消えた");
   });
@@ -446,7 +455,7 @@ function verify() {
     // 20球を、ぜんぶ「いちばん高い的・ジャスト・ホームラン」で打っても、受けとる点の上限をこえない（こえると、ほんとうの記録が送れない）
     const top = Math.max(...C.TARGETS.map((t) => t.points));
     for (const c of G.CAGES) for (let seed = 1; seed <= 200; seed += 1) {
-      const total = G.cagePitches(c, seed, C.GAME_BALLS).reduce((sum, p, i) => sum + (150 * S.POINTS.meter + 2 * top + S.POINTS.homer + S.POINTS.just) * S.streakRate(i + 1) * (p.gold ? 2 : 1) + (i % 3 === 2 ? S.POINTS.wide : 0), 0);
+      const total = G.cagePitches(c, seed, C.GAME_BALLS).reduce((sum, p, i) => sum + (91 * S.POINTS.meter + (150 - 91) * S.POINTS.over + 2 * top + S.POINTS.homer + S.POINTS.just) * S.streakRate(i + 1) * (p.gold ? 2 : 1) + (i % 3 === 2 ? S.POINTS.wide : 0), 0);
       if (seed === 1 || total > Y.MAX_POINTS) ok(total <= Y.MAX_POINTS, `${c.name}：出せるかもしれない点 ${Math.round(total)} が、上限をこえる`);
     }
 
@@ -466,6 +475,9 @@ function verify() {
     ok(Y.standing(Y.rankOf(Y.withMine(read, R.emptySave()), "derby")).above.id === "c", "まだ遊んでいないときは、いちばん下の人が目標");
     ok(Y.passedBy(list, 20000, 60000).map((r) => r.id).join() === "c" && Y.passedBy(list, 20010, 60000).length === 0 && Y.passedBy(list, null, 60000).length === 1, "ぬいたフレンド（同じ点は、まだぬいていない）");
     ok(Y.passedBy(list, 60000, 60000).length === 0 && Y.passedBy(list, 20000, 40000).length === 0, "ベストでないのに、ぬいたことになった");
+    // 点の決まりが変わって、いまの点ではとどかないメダルも、取った人のところには残る（ほかの人のぶんは、点で決まる）
+    const kept = Y.withMine(Y.parseBook({ day, people: [row("me", { c70: point(20000) }, true), row("a", { c70: point(20000) })] }), R.parseSave(JSON.stringify({ v: 2, stamps: ["m-c70-4"], cages: { c70: { score: 20000, homers: 1, far: 100, plays: 1 } } })));
+    ok(Y.rankOf(kept, "c70").map((r) => `${r.id}${r.medal}`).join() === "me4,a1" && Y.rankOf(kept, "daily").length === 0, "取ったメダルが、くらべるところで消えた");
     ok(Y.boardMedal("c90", G.cageOf("c90").medals[3]) === 4 && Y.boardMedal("derby", G.DERBY_MEDALS[0]) === 1 && Y.boardMedal("daily", 90000) === 0, "くらべるときのメダル");
 
     // データベースの決まり（板の名前・上限）が、アプリと同じか
@@ -502,6 +514,7 @@ if (cmd === "verify") {
   for (const mode of modes) {
     console.log(`\n== ${mode === "auto" ? "かんたん" : `ねらって打つ・${style.name}`} ==`);
     for (const cage of G.CAGES) {
+      const aims = []; // 目標のわりあい（はじめての人の85%が銅・ふつうの人の70%が銀・じょうずな人の半分が金・名人の半分がプラチナ）になる点
       for (const [name, skill] of Object.entries(SKILLS)) {
         const rng = G.createRng(G.hashText(cage.id + name + mode));
         const games = Array.from({ length: people }, (_, i) => playGame(cage, G.cagePitches(cage, i * 7919 + 1, C.GAME_BALLS), skill, rng, { mode, style }));
@@ -509,8 +522,10 @@ if (cmd === "verify") {
         const rate = (kind) => mean(games.map((g) => g.filter((r) => r.kind === kind).length));
         const medal = cage.medals.map((m) => pct(totals.filter((t) => t >= m).length / people));
         const q = (k) => String(totals[Math.floor(people * k)]).padStart(6);
+        aims.push(totals[Math.floor(people * [0.15, 0.3, 0.5, 0.5][aims.length])]);
         console.log(`${cage.label.padEnd(4)} ${name.padEnd(4, "　")} 平均${String(Math.round(mean(totals))).padStart(6)} 中央${q(0.5)} 上10%${q(0.9)} | HR ${rate("homer").toFixed(1).padStart(4)} 長打${rate("long").toFixed(1).padStart(4)} ヒット${rate("hit").toFixed(1).padStart(4)} フライ${rate("fly").toFixed(1)} ゴロ${rate("ground").toFixed(1)} ファウル${rate("foul").toFixed(1).padStart(4)} 空振り${rate("miss").toFixed(1).padStart(4)} | 的${mean(games.map((g) => g.reduce((s, r) => s + r.hits.length, 0))).toFixed(1)} 最長${Math.max(...games.flat().map((r) => r.carry)).toFixed(0)}m メダル${medal.join("")}`);
       }
+      if (mode === "self" && style.id === "normal") console.log(`     メダルの点の目安 ${aims.map((v) => v.toLocaleString("ja-JP")).join("／")}（いまは ${cage.medals.map((v) => v.toLocaleString("ja-JP")).join("／")}）`);
     }
   }
   console.log("\n== バットのちがい（ふつうの腕前・110km/h） ==");

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { BOARDS, boardLabel, boardMedal, boardName, boardUnit, passedBy, rankOf, standing, type BoardId, type FriendBook, type Ranked } from "@/lib/games/batting/friends";
+import { BOARDS, boardLabel, boardName, boardUnit, passedBy, rankOf, standing, type BoardId, type FriendBook, type Ranked } from "@/lib/games/batting/friends";
 import { formatPoints } from "@/lib/games/batting/score";
 import styles from "./batting.module.css";
 import { Icon, MedalMark, Sheet } from "./ui";
@@ -28,7 +28,6 @@ function Face({ who }: { who: Pick<Ranked, "id" | "name" | "avatar"> }) {
 const calling = (name: string): string => `${[...name].length > 11 ? `${[...name].slice(0, 10).join("")}…` : name}さん`;
 
 function Row({ r, board }: { r: Ranked; board: BoardId }) {
-  const medal = boardMedal(board, r.score);
   const sub = [board !== "derby" && r.homers ? `最多${r.homers}本` : "", r.far ? `最長${r.far.toFixed(1)}m` : ""].filter(Boolean).join("・");
   return (
     <li className={styles.friendRow} data-me={r.me || undefined}>
@@ -44,7 +43,7 @@ function Row({ r, board }: { r: Ranked; board: BoardId }) {
         </strong>
         {sub ? <small>{sub}</small> : null}
       </span>
-      {medal ? <MedalMark level={medal} size={24} /> : null}
+      {r.medal ? <MedalMark level={r.medal} size={24} /> : null}
       <span className={styles.friendScore}>
         {formatPoints(r.score)}
         <small>{boardUnit(board)}</small>

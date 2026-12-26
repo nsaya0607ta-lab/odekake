@@ -17,7 +17,7 @@ import { TEAMS } from "./teams";
 import { FORMS, THROWS } from "./throwing";
 
 /** 物理や配球の決まりを変えたら、1つふやす（前の記録では、同じ試合にならないため） */
-export const LOG_VERSION = 1;
+export const LOG_VERSION = 2;
 
 /** 打つほうの、試合のあいだ変わらないもの */
 export type Bats = { mode: AimMode; hand: Hand; bat: BatId };

@@ -1,10 +1,12 @@
-/** 点数：飛んだ距離がそのまま点になる。的・ホームラン・つづけて打つと、もっとふえる */
-import { EASY_RATE, targetOf } from "./config";
+/** 点数：飛んだ距離がそのまま点になる。柵をこえた先は、1m の点がぐんと大きい。的・ホームラン・つづけて打つと、もっとふえる */
+import { EASY_RATE, fenceAt, targetOf } from "./config";
 import type { AimMode, BallResult, Contact, Flight, Pitch, ResultKind, Way } from "./types";
 
 export const POINTS = {
   /** 1m ごと */
   meter: 10,
+  /** ホームランで、柵をこえたぶんの 1m ごと（柵までは、meter のまま） */
+  over: 150,
   homer: 1000,
   just: 200,
   catch: 300,
@@ -23,6 +25,9 @@ export function wayOf(land: { x: number; z: number }): Way {
   const deg = (Math.atan2(land.x, -land.z) * 180) / Math.PI;
   return deg < -WAY_DEG ? "left" : deg > WAY_DEG ? "right" : "center";
 }
+
+/** 柵をこえた長さ（m）。柵は、球が落ちた向きのところではかる */
+export const overFence = (land: { x: number; z: number }, carry: number): number => Math.max(0, carry - fenceAt(Math.atan2(land.x, -land.z)));
 
 /** 球から球へ、つづいていくもの */
 export type Run = {
@@ -73,7 +78,7 @@ export function scoreHit(pitch: Pitch, contact: Contact, flight: Flight, err: nu
   if (wide) ways = [];
   const rate = streakRate(next);
   let points = Math.max(POINTS.least, flight.carry * POINTS.meter) + bonus;
-  if (kind === "homer") points += POINTS.homer;
+  if (kind === "homer") points += POINTS.homer + overFence(flight.land, flight.carry) * (POINTS.over - POINTS.meter);
   if (contact.just) points += POINTS.just;
   if (flight.caught) points += POINTS.catch;
   points *= rate * (pitch.gold ? 2 : 1) * easy;

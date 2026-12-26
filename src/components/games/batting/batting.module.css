@@ -1297,6 +1297,11 @@
   color: #fff;
 }
 
+.callTags li[data-tag="over"] {
+  background: #2563a8;
+  color: #fff;
+}
+
 .callTags li[data-tag="gold"] {
   background: linear-gradient(#ffdc62, #f2ab1f);
 }

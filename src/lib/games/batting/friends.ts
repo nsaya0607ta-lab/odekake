@@ -6,13 +6,13 @@
  * ・決まり（板の名前・点の上限）は、データベースの batting_scores と同じにする
  */
 import { CAGES, cageOf, type CageId } from "./cages";
-import { derbyMedal, medalOf, type GameMode, type Medal, type SaveData } from "./progress";
+import { derbyMedal, medalOf, shownMedal, type GameMode, type Medal, type SaveData } from "./progress";
 
 export type BoardId = CageId | "derby" | "daily";
 export const BOARDS: readonly BoardId[] = [...CAGES.map((c) => c.id), "derby", "daily"];
 
-/** これより大きい点は、受けとらない（20球ぜんぶが2倍で、的にも当たりつづけても、とどかない点） */
-export const MAX_POINTS = 500000;
+/** これより大きい点は、受けとらない（20球ぜんぶ、特大ホームランで的にも当たりつづけても、とどかない点） */
+export const MAX_POINTS = 1000000;
 export const MAX_DERBY = 2000;
 
 export const boardOf = (mode: GameMode, cage: CageId): BoardId => (mode === "cage" ? cage : mode);
@@ -51,7 +51,8 @@ export function scoresToSend(save: SaveData, today: string): SentScore[] {
 }
 
 export type FriendRow = { id: string; name: string; avatar: string | null; me: boolean; scores: Partial<Record<BoardId, BoardScore>> };
-export type FriendBook = { day: string; people: FriendRow[] };
+/** medals は、自分がもう取ったメダル（点の決まりが変わって、いまの点ではとどかなくても、消えない） */
+export type FriendBook = { day: string; people: FriendRow[]; medals?: Partial<Record<BoardId, Medal>> };
 
 /** データベースの1行ぶんの点（きょうの20球は日付で入っている）を、板ごとに */
 export function parseScores(raw: unknown, day: string): FriendRow["scores"] {
@@ -81,6 +82,7 @@ export function withMine(book: FriendBook, save: SaveData): FriendBook {
   const mine = scoresToSend(save, book.day);
   return {
     ...book,
+    medals: Object.fromEntries(BOARDS.map((id) => [id, id === "daily" ? 0 : shownMedal(save, id)])),
     people: book.people.map((p) => {
       if (!p.me) return p;
       const scores = { ...p.scores };
@@ -94,13 +96,13 @@ export function withMine(book: FriendBook, save: SaveData): FriendBook {
   };
 }
 
-export type Ranked = BoardScore & { rank: number; id: string; name: string; avatar: string | null; me: boolean };
+export type Ranked = BoardScore & { rank: number; medal: Medal; id: string; name: string; avatar: string | null; me: boolean };
 
 /** 板の順位。同じ点は同じ順位（自分を先に出す） */
 export function rankOf(book: FriendBook, board: BoardId): Ranked[] {
   const list = book.people.flatMap((p) => (p.scores[board] ? [{ id: p.id, name: p.name, avatar: p.avatar, me: p.me, ...p.scores[board] }] : []));
   list.sort((a, b) => b.score - a.score || Number(b.me) - Number(a.me) || (a.id < b.id ? -1 : 1));
-  return list.map((r) => ({ ...r, rank: 1 + list.filter((o) => o.score > r.score).length }));
+  return list.map((r) => ({ ...r, rank: 1 + list.filter((o) => o.score > r.score).length, medal: Math.max(boardMedal(board, r.score), r.me ? (book.medals?.[board] ?? 0) : 0) as Medal }));
 }
 
 /** 自分と、すぐ上の人 */

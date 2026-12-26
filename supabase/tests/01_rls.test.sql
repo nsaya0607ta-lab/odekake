@@ -1327,11 +1327,11 @@ select pg_temp.record('バッティング: きょうの20球は、きいた日�
 select pg_temp.expect_count('バッティング: 表を直接読めるのは、自分の行だけ', :'alice', 'select * from public.batting_scores', 2);
 select pg_temp.expect_denied('バッティング: 表へ直接書けない', :'alice',
   format($q$insert into public.batting_scores (user_id, board, score) values (%L, 'c70', 100000)$q$, :'alice'));
-select pg_temp.expect_denied('バッティング: 表を直接直せない', :'alice', $q$update public.batting_scores set score = 500000$q$);
+select pg_temp.expect_denied('バッティング: 表を直接直せない', :'alice', $q$update public.batting_scores set score = 900000$q$);
 select pg_temp.expect_denied('バッティング: 知らない打席は送れない', :'alice',
   $q$select public.record_batting_scores('[{"board":"c999","score":1000}]')$q$);
 select pg_temp.expect_denied('バッティング: ありえない点は送れない', :'alice',
-  $q$select public.record_batting_scores('[{"board":"c70","score":500010}]')$q$);
+  $q$select public.record_batting_scores('[{"board":"c70","score":1000010}]')$q$);
 select pg_temp.expect_denied('バッティング: 10点きざみでない点は送れない', :'alice',
   $q$select public.record_batting_scores('[{"board":"c70","score":10001}]')$q$);
 select pg_temp.expect_denied('バッティング: 点のない記録は送れない', :'alice',

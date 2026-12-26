@@ -21,11 +21,14 @@ create table if not exists public.batting_scores (
   constraint batting_scores_board_format check (
     board in ('c70', 'c90', 'c110', 'c130', 'c150', 'cany', 'derby') or board ~ '^20[0-9]{2}-[0-9]{2}-[0-9]{2}$'
   ),
-  constraint batting_scores_score_range check (
-    score > 0 and case when board = 'derby' then score <= 2000 else score <= 500000 and score % 10 = 0 end
-  ),
   constraint batting_scores_homers_range check (homers between 0 and case when board = 'derby' then 2000 else 20 end),
   constraint batting_scores_far_range check (far between 0 and 250)
+);
+
+-- 点の上限（あとで変えても、もう一度流せば新しくなるように、表とは別に書く）
+alter table public.batting_scores drop constraint if exists batting_scores_score_range;
+alter table public.batting_scores add constraint batting_scores_score_range check (
+  score > 0 and case when board = 'derby' then score <= 2000 else score <= 1000000 and score % 10 = 0 end
 );
 
 alter table public.batting_scores enable row level security;
