@@ -13,6 +13,7 @@
  *
  * Node 22.18 以上（TypeScript の型をそのまま外して読み込める版）が必要。
  */
+import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { load as loadSrc } from "./lib/load-ts.mjs";
 
@@ -27,6 +28,7 @@ const B = await load("bats.ts");
 const R = await load("progress.ts");
 const W = await load("swings.ts");
 const H = await load("finger.ts");
+const Y = await load("friends.ts");
 
 const [cmd = "verify", ...args] = process.argv.slice(2);
 const bat = B.batOf("wood");
@@ -431,6 +433,45 @@ function verify() {
     ok(games.bat === "metal", "試合のスタンプでひらいたバットが、木のバットにもどった");
     const three = { ...R.emptySave(), daily: { "2026-12-30": 1, "2026-12-31": 1, "2027-01-01": 1 } };
     ok(R.dailyStreak(three, "2027-01-01") === 3 && R.dailyStreak(three, "2027-01-02") === 3 && R.dailyStreak(three, "2027-01-03") === 0, "つづけての日数");
+  });
+
+  part("フレンドとくらべる（送るもの・順位・ぬいた人・データベースの決まり）", () => {
+    const day = "2026-12-27";
+    const save = R.parseSave(JSON.stringify({ v: 2, cages: { c90: { score: 60000, homers: 9, far: 131.4, plays: 3 }, c70: { score: 0, homers: 0, far: 0, plays: 1 } }, derby: { homers: 14, far: 128, plays: 2 }, daily: { [day]: 40000, "2026-12-26": 90000 } }));
+    const sent = Y.scoresToSend(save, day);
+    ok(isDeepStrictEqual(sent, [{ board: "c90", score: 60000, homers: 9, far: 131.4 }, { board: "derby", score: 14, homers: 14, far: 128 }, { board: day, score: 40000, homers: 0, far: 0 }]) && Y.scoresToSend(R.emptySave(), day).length === 0, "送るものは、0点でないベストと、きょうの20球だけ");
+    ok(sent.every((x) => isDeepStrictEqual(Y.parseSent(JSON.parse(JSON.stringify(x))), x)), "送ったものが、受けとる側で通らない");
+    for (const wrong of [null, [], "c90", { board: "cmix", score: 100, homers: 0, far: 0 }, { board: "c90", score: 0, homers: 0, far: 0 }, { board: "c90", score: 105, homers: 0, far: 0 }, { board: "c90", score: Y.MAX_POINTS + 10, homers: 0, far: 0 }, { board: "c90", score: 100, homers: 21, far: 0 }, { board: "c90", score: 100, homers: 0, far: 251 }, { board: "c90", score: "100", homers: 0, far: 0 }, { board: "derby", score: Y.MAX_DERBY + 1, homers: 1, far: 0 }, { board: "2026-1-1", score: 100, homers: 0, far: 0 }, { board: "constructor", score: 100, homers: 0, far: 0 }, { board: "c90", score: 100, far: 0 }]) ok(Y.parseSent(wrong) === null, `受けとってはいけない記録 ${JSON.stringify(wrong)}`);
+
+    // 20球を、ぜんぶ「いちばん高い的・ジャスト・ホームラン」で打っても、受けとる点の上限をこえない（こえると、ほんとうの記録が送れない）
+    const top = Math.max(...C.TARGETS.map((t) => t.points));
+    for (const c of G.CAGES) for (let seed = 1; seed <= 200; seed += 1) {
+      const total = G.cagePitches(c, seed, C.GAME_BALLS).reduce((sum, p, i) => sum + (150 * S.POINTS.meter + 2 * top + S.POINTS.homer + S.POINTS.just) * S.streakRate(i + 1) * (p.gold ? 2 : 1) + (i % 3 === 2 ? S.POINTS.wide : 0), 0);
+      if (seed === 1 || total > Y.MAX_POINTS) ok(total <= Y.MAX_POINTS, `${c.name}：出せるかもしれない点 ${Math.round(total)} が、上限をこえる`);
+    }
+
+    const row = (id, scores, me = false) => ({ id, name: id, avatar: null, me, scores });
+    const point = (score) => ({ score, homers: 1, far: 100 });
+    const raw = { day, people: [row("me", { c90: point(50000) }, true), row("a", { c90: point(70000), daily: point(40000) }), row("b", { c90: point(60000) }), row("c", { c90: point(20000), derby: { score: 3, homers: 3, far: 99 } })] };
+    const read = Y.parseBook(JSON.parse(JSON.stringify(raw)));
+    ok(isDeepStrictEqual(read, raw), "フレンドの記録が、そのまま読めない");
+    ok(Y.parseBook({ day }) === null && Y.parseBook(null) === null && Y.parseBook({ day, people: [{ id: 1 }, null, row("x", { c90: { score: "9" }, zzz: point(10) })] }).people.length === 1, "こわれた返事");
+    const book = Y.withMine(read, save);
+    ok(book.people[0].scores.c90.score === 60000 && book.people[0].scores.daily.score === 40000 && read.people[0].scores.c90.score === 50000, "端末のベストのほうが良いのに、使われない");
+    ok(Y.withMine(Y.parseBook({ day, people: [row("me", { c90: point(99000) }, true)] }), save).people[0].scores.c90.score === 99000, "ほかの端末の、もっと良い記録が消えた");
+    const list = Y.rankOf(book, "c90");
+    ok(list.map((r) => `${r.rank}${r.id}`).join() === "1a,2me,2b,4c", `順位 ${list.map((r) => `${r.rank}${r.id}`).join()}`);
+    const at = Y.standing(list);
+    ok(at.me.rank === 2 && at.above.id === "a" && at.friends === 3 && Y.standing(Y.rankOf(book, "c110")).me === null, "自分と、すぐ上の人");
+    ok(Y.standing(Y.rankOf(Y.withMine(read, R.emptySave()), "derby")).above.id === "c", "まだ遊んでいないときは、いちばん下の人が目標");
+    ok(Y.passedBy(list, 20000, 60000).map((r) => r.id).join() === "c" && Y.passedBy(list, 20010, 60000).length === 0 && Y.passedBy(list, null, 60000).length === 1, "ぬいたフレンド（同じ点は、まだぬいていない）");
+    ok(Y.passedBy(list, 60000, 60000).length === 0 && Y.passedBy(list, 20000, 40000).length === 0, "ベストでないのに、ぬいたことになった");
+    ok(Y.boardMedal("c90", G.cageOf("c90").medals[3]) === 4 && Y.boardMedal("derby", G.DERBY_MEDALS[0]) === 1 && Y.boardMedal("daily", 90000) === 0, "くらべるときのメダル");
+
+    // データベースの決まり（板の名前・上限）が、アプリと同じか
+    const sql = readFileSync(new URL("../supabase/migrations/20261226140000_batting_scores.sql", import.meta.url), "utf8");
+    ok(sql.includes(`board in (${[...G.CAGES.map((c) => c.id), "derby"].map((id) => `'${id}'`).join(", ")})`) && Y.BOARDS.length === G.CAGES.length + 2, "データベースの、板の名前がちがう");
+    ok(sql.includes(`then score <= ${Y.MAX_DERBY} else score <= ${Y.MAX_POINTS} and`) && sql.includes(`then ${Y.MAX_DERBY} else ${C.GAME_BALLS} end`), "データベースの、点の上限がちがう");
   });
 
   if (bad.length) {

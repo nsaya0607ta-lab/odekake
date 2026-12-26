@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { batOf } from "@/lib/games/batting/bats";
 import { CAGES, cageOf, cagePitches, dailyOf, DERBY_MEDALS, derbyPitch, derbyWindow, windowOf, type Cage, type CageId, type ThemeId } from "@/lib/games/batting/cages";
+import { boardOf } from "@/lib/games/batting/friends";
 import { teamOf } from "@/lib/games/batting/pitching/teams";
 import { DERBY_OUTS, DERBY_OUTS_EASY, GAME_BALLS, targetOf } from "@/lib/games/batting/config";
 import { countHomers, dailyStreak, emptySave, oldSaveKey, parseSave, recordGame, saveKey, shownMedal, stampsFor, stringifySave, sumPoints, type GameMode, type Medal, type SaveData } from "@/lib/games/batting/progress";
@@ -18,16 +19,20 @@ import { DuelLobby, type DuelSheetId } from "./duel-lobby";
 import { GameResult, MoundResult } from "./duel-result";
 import { GameHowSheet, GameStampSheet, PitcherHowSheet, PitcherStampSheet, ThrowSheet } from "./duel-sheets";
 import type { BattingEngine, EngineEvents, Plan, ReplayInfo } from "./engine";
+import { FriendSheet, myRank } from "./friends";
 import { useBackGuard, useTouchGuard } from "./guard";
 import { hitWord, Hud, ReplayView, type HudState } from "./hud";
 import type { DogPictures } from "./poses";
 import { ResultCard, type Finished } from "./result";
+import { ShareSheet } from "./share";
 import { BatSheet, HowSheet, SettingsSheet, StampSheet, Volumes } from "./sheets";
+import { SKY } from "./sky";
 import { BatPicture, Icon, MEDAL_NAME, MedalRow, Sheet } from "./ui";
 import { useDuel } from "./use-duel";
+import { useFriends, type Friends } from "./use-friends";
 
 type Screen = "loading" | "lobby" | "play" | "result" | "broken";
-type SheetId = "bats" | "stamps" | "settings" | "how" | "pause" | DuelSheetId | null;
+type SheetId = "bats" | "stamps" | "settings" | "how" | "pause" | "friends" | "share" | DuelSheetId | null;
 /** 打つ（打席）・投げる（マウンド）・試合（表と裏） */
 type Role = "bat" | "pitch" | "game";
 const ROLES: { id: Role; name: string }[] = [
@@ -35,17 +40,6 @@ const ROLES: { id: Role; name: string }[] = [
   { id: "pitch", name: "投げる" },
   { id: "game", name: "試合" },
 ];
-
-/** 打席カードの空の色 */
-const SKY: Record<ThemeId, string> = {
-  hiru: "linear-gradient(#3b97e6, #8fd2f7 62%, #dff3fb)",
-  yuyake: "linear-gradient(#5a63b6, #f08f74 58%, #ffd98f)",
-  sakura: "linear-gradient(#86aeee, #f6c9dc 62%, #ffe9ee)",
-  matsuri: "linear-gradient(#131b52, #44398a 58%, #a35f9e)",
-  yuki: "linear-gradient(#34457f, #8593c6 58%, #eedbe4)",
-  hoshi: "linear-gradient(#060c2c, #15306b 60%, #2f7a92)",
-  momiji: "linear-gradient(#2a7bcf, #9ed0ee 46%, #f3a13c 72%, #cf4a2b)",
-};
 
 const MODES: { id: GameMode; name: string }[] = [
   { id: "cage", name: "打席" },
@@ -79,6 +73,8 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
   const [again, setAgain] = useState(false);
   /** 結果のカードから、もう一度見ている */
   const [watching, setWatching] = useState(false);
+  /** SNSにのせた結果（Finished の key） */
+  const [posted, setPosted] = useState(0);
 
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -104,6 +100,9 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     },
     [userId],
   );
+
+  const friends = useFriends(today, save, saveRef);
+  const { sync } = friends;
 
   const cage = cageOf(save.cage);
   const dueling = role !== "bat";
@@ -133,6 +132,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     }
     saveRef.current = first;
     setSave(first);
+    void sync();
     const unlock = lockPageScroll();
     const sound = new BattingAudio();
     audio.current = sound;
@@ -182,7 +182,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
       sound.destroy();
       audio.current = null;
     };
-  }, [userId, dogs, drop]);
+  }, [userId, dogs, drop, sync]);
 
   // ロビーで打席をえらぶと、景色と曲が変わる
   useEffect(() => {
@@ -304,9 +304,10 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
       if (!now) return;
       const report = recordGame(saveRef.current, { mode: now.plan.mode, cage: now.cage, date: today, balls });
       update(() => ({ ...report.save, seen: true }));
-      setFinished((f) => ({ key: (f?.key ?? 0) + 1, mode: now.plan.mode, cage: now.cage, title: now.plan.mode === "derby" ? "ホームランダービー" : now.plan.mode === "daily" ? `きょうの20球（${cageOf(now.cage).name}）` : now.plan.title, aim: now.plan.aim, balls, report }));
+      setFinished((f) => ({ key: (f?.key ?? 0) + 1, mode: now.plan.mode, cage: now.cage, title: now.plan.mode === "derby" ? "ホームランダービー" : now.plan.mode === "daily" ? `きょうの20球（${cageOf(now.cage).name}）` : now.plan.title, date: today, aim: now.plan.aim, balls, report }));
+      void sync();
     },
-    [today, update],
+    [today, update, sync],
   );
 
   const watch = useCallback(() => {
@@ -414,6 +415,12 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
 
   const closeSheet = useCallback(() => setSheet(null), []);
   const ding = useCallback(() => audio.current?.tap(), []);
+  const openSheet = (next: SheetId) => {
+    ding();
+    setSheet(next);
+    // ひらくたびに、フレンドのあたらしい記録を見にいく
+    if (next === "friends") void sync();
+  };
 
   return (
     <div ref={box} className={styles.game} data-screen={screen}>
@@ -507,10 +514,8 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
             ding();
             update((s) => ({ ...s, cage: id }));
           }}
-          onSheet={(s) => {
-            ding();
-            setSheet(s);
-          }}
+          friends={friends}
+          onSheet={openSheet}
           onStart={start}
         />
       ) : null}
@@ -520,7 +525,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
       {screen === "play" && dueling && duel.hud ? <DuelHud s={duel.hud} faces={duel.faces} newcomer={newcomer} onPause={pause} onKind={duel.pick} onSwing={pickSwing} /> : null}
       {screen === "result" && dueling && duel.finished?.type === "mound" ? <MoundResult key={duel.finished.key} f={duel.finished} audio={audio.current} onAgain={freshDuel} onLobby={toLobby} /> : null}
       {screen === "result" && dueling && duel.finished?.type === "game" ? <GameResult key={duel.finished.key} f={duel.finished} audio={audio.current} pictures={pictures} onAgain={freshDuel} onLobby={toLobby} /> : null}
-      {screen === "result" && role === "bat" && finished ? <ResultCard key={finished.key} f={finished} audio={audio.current} pictures={pictures} hidden={watching} onWatch={again ? watch : null} onAgain={start} onLobby={toLobby} /> : null}
+      {screen === "result" && role === "bat" && finished ? <ResultCard key={finished.key} f={finished} audio={audio.current} pictures={pictures} hidden={watching} book={friends.book} posted={posted === finished.key} onFriends={() => openSheet("friends")} onShare={() => openSheet("share")} onWatch={again ? watch : null} onAgain={start} onLobby={toLobby} /> : null}
 
       {sheet === "bats" ? (
         <BatSheet
@@ -533,6 +538,8 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
           }}
         />
       ) : null}
+      {sheet === "friends" ? <FriendSheet friends={friends} first={screen === "result" && finished ? boardOf(finished.mode, finished.cage) : boardOf(mode, save.cage)} onClose={closeSheet} /> : null}
+      {sheet === "share" && finished ? <ShareSheet f={finished} dogs={dogs} onDone={() => setPosted(finished.key)} onClose={closeSheet} /> : null}
       {sheet === "stamps" ? <StampSheet save={save} onClose={closeSheet} /> : null}
       {sheet === "how" ? <HowSheet save={save} onClose={closeSheet} /> : null}
       {sheet === "throws" ? <ThrowSheet save={save.pitcher} more={save.game.stamps.length} onClose={closeSheet} /> : null}
@@ -576,11 +583,12 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
 
 /* ---------- ロビー ---------- */
 
-function Lobby({ save, mode, today, ready, pictures, role, duel, onRole, onMode, onCage, onSheet, onStart }: { save: SaveData; mode: GameMode; today: string; ready: boolean; pictures: Map<BatId, string>; role: Role; /** 「投げる」「試合」のときの中身 */ duel: ReactNode; onRole: (r: Role) => void; onMode: (m: GameMode) => void; onCage: (id: CageId) => void; onSheet: (s: SheetId) => void; onStart: () => void }) {
+function Lobby({ save, mode, today, ready, pictures, friends, role, duel, onRole, onMode, onCage, onSheet, onStart }: { save: SaveData; mode: GameMode; today: string; ready: boolean; pictures: Map<BatId, string>; friends: Friends; role: Role; /** 「投げる」「試合」のときの中身 */ duel: ReactNode; onRole: (r: Role) => void; onMode: (m: GameMode) => void; onCage: (id: CageId) => void; onSheet: (s: SheetId) => void; onStart: () => void }) {
   const row = useRef<HTMLDivElement>(null);
   const daily = useMemo(() => dailyOf(today, GAME_BALLS), [today]);
   const bat = batOf(save.bat);
   const streak = dailyStreak(save, today);
+  const rank = myRank(friends.book, boardOf(mode, save.cage));
   const nextDerby = (DERBY_MEDALS as readonly number[])[shownMedal(save, "derby")];
   const [, month, day] = today.split("-").map(Number);
 
@@ -677,12 +685,19 @@ function Lobby({ save, mode, today, ready, pictures, role, duel, onRole, onMode,
             )}
             <p className={styles.lead}>{mode === "cage" ? cageOf(save.cage).lead : mode === "derby" ? "花火がよく見える、夏まつりの夜に" : "何回でも遊べます。いちばんいい点がのこります"}</p>
 
-            <div className={styles.shelf}>
+            <div className={styles.shelf} data-four>
               <button type="button" onClick={() => onSheet("bats")}>
                 <span className={styles.shelfBat}><BatPicture id={bat.id} pictures={pictures} /></span>
                 <span>
                   <small>バット</small>
                   <b>{bat.name}</b>
+                </span>
+              </button>
+              <button type="button" onClick={() => onSheet("friends")} data-first={rank === 1 || undefined}>
+                <Icon name="friends" />
+                <span>
+                  <small>フレンド</small>
+                  <b>{rank ? `いま${rank}位` : "くらべる"}</b>
                 </span>
               </button>
               <button type="button" onClick={() => onSheet("stamps")}>

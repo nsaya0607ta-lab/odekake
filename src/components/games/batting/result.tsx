@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { CAGES, cageOf, DERBY_MEDALS, type CageId } from "@/lib/games/batting/cages";
 import { fenceAt } from "@/lib/games/batting/config";
+import { boardOf, type FriendBook } from "@/lib/games/batting/friends";
 import { countHomers, farthest, sumPoints, type GameMode, type Report } from "@/lib/games/batting/progress";
 import { formatPoints, waysOf } from "@/lib/games/batting/score";
 import type { AimMode, BallResult, BatId } from "@/lib/games/batting/types";
 import type { BattingAudio } from "./audio";
 import styles from "./batting.module.css";
+import { FriendBox } from "./friends";
 import { useCount } from "./hud";
 import { BatPicture, Icon, MedalMark, MedalRow, StampMark, Tenth } from "./ui";
 
@@ -60,9 +62,9 @@ export function adviceOf(balls: readonly BallResult[], aim: AimMode, mode: GameM
   return "いいタイミングです。この調子！";
 }
 
-export type Finished = { key: number; mode: GameMode; cage: CageId; title: string; aim: AimMode; balls: BallResult[]; report: Report };
+export type Finished = { key: number; mode: GameMode; cage: CageId; title: string; /** 遊んだ日 */ date: string; aim: AimMode; balls: BallResult[]; report: Report };
 
-export function ResultCard({ f, audio, pictures, hidden, onWatch, onAgain, onLobby }: { f: Finished; audio: BattingAudio | null; pictures: Map<BatId, string>; /** リプレイを見ているあいだは、かくす */ hidden: boolean; onWatch: (() => void) | null; onAgain: () => void; onLobby: () => void }) {
+export function ResultCard({ f, audio, pictures, hidden, book, posted, onFriends, onShare, onWatch, onAgain, onLobby }: { f: Finished; audio: BattingAudio | null; pictures: Map<BatId, string>; /** リプレイを見ているあいだは、かくす */ hidden: boolean; /** フレンドの記録（まだ読めていなければ null） */ book: FriendBook | null; /** もうSNSにのせたか */ posted: boolean; onFriends: () => void; onShare: () => void; onWatch: (() => void) | null; onAgain: () => void; onLobby: () => void }) {
   const { balls, report, mode } = f;
   const total = sumPoints(balls);
   const homers = countHomers(balls);
@@ -135,6 +137,7 @@ export function ResultCard({ f, audio, pictures, hidden, onWatch, onAgain, onLob
               <div><dt>前に飛んだ</dt><dd>{fair}<small>/{balls.length}</small></dd></div>
             </dl>
           </div>
+          {book ? <FriendBox book={book} board={boardOf(mode, f.cage)} before={report.before} now={now} onOpen={onFriends} /> : null}
           <p className={styles.advice}>{adviceOf(balls, f.aim, mode, f.cage)}</p>
 
           {report.newStamps.length ? (
@@ -160,7 +163,11 @@ export function ResultCard({ f, audio, pictures, hidden, onWatch, onAgain, onLob
             </p>
           ))}
         </div>
-        <footer className={styles.resultFoot}>
+        <footer className={styles.resultFoot} data-three>
+          <button type="button" className={styles.showButton} onClick={onShare} disabled={posted}>
+            <Icon name="send" />
+            {posted ? "見せた" : "見せる"}
+          </button>
           <button type="button" className={styles.subButton} onClick={onLobby}>
             打席をえらぶ
           </button>

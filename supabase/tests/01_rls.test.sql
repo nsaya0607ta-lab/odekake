@@ -1286,6 +1286,75 @@ select pg_temp.record('赤コイン: 同じ日の2回目のログインでは付
   (select (result ->> 'red_amount')::integer from gacha_last) = 0
   and (select coalesce(sum(amount), 0) from public.red_coin_events where user_id = :'carol' and event_type = 'login') = 125);
 
+-- -------------------------------------------------------------
+-- わんこバッティングセンター：ベストをフレンドとくらべる
+-- -------------------------------------------------------------
+-- ここでは alice と bob が相互フレンド（carol はどちらとも友達ではない）。
+create or replace function pg_temp.batting_as(p_user uuid, p_day date default (timezone('Asia/Tokyo', now()))::date)
+returns jsonb language plpgsql as $$
+declare v jsonb;
+begin
+  perform public.test_login(p_user);
+  set local role authenticated;
+  select jsonb_object_agg(r.user_id, jsonb_build_object('me', r.is_me, 'scores', (
+           select coalesce(jsonb_object_agg(e.key, (e.value ->> 'score')::integer), '{}'::jsonb) from jsonb_each(r.scores) e)))
+    into v from public.get_friend_batting_scores(p_day) r;
+  set local role postgres;
+  return v;
+end $$;
+
+select pg_temp.record('バッティング: 記録がないときは、自分だけが空で出る',
+  pg_temp.batting_as(:'alice') = jsonb_build_object(:'alice', jsonb_build_object('me', true, 'scores', '{}'::jsonb)));
+select pg_temp.expect_ok('バッティング: ベストをまとめて送れる', :'alice',
+  $q$select public.record_batting_scores('[{"board":"c90","score":114560,"homers":15,"far":131.24},{"board":"derby","score":21,"homers":21,"far":130}]')$q$);
+select pg_temp.expect_ok('バッティング: 低い点を送っても、エラーにならない', :'alice',
+  $q$select public.record_batting_scores('[{"board":"c90","score":90000,"homers":17,"far":120}]')$q$);
+select pg_temp.record('バッティング: 良いほうだけがのこる（点・ホームラン・飛距離は、それぞれのいちばん）',
+  (select score = 114560 and homers = 17 and far = 131.2 from public.batting_scores where user_id = :'alice' and board = 'c90')
+  and (select count(*) from public.batting_scores where user_id = :'alice') = 2);
+select pg_temp.expect_ok('バッティング: フレンドも送れる（きょうの20球も）', :'bob',
+  format($q$select public.record_batting_scores('[{"board":"c90","score":120000,"homers":16,"far":129},{"board":"%s","score":50000,"homers":6,"far":125}]')$q$, (timezone('Asia/Tokyo', now()))::date));
+select pg_temp.expect_ok('バッティング: フレンドではない人も、自分のぶんは送れる', :'carol',
+  $q$select public.record_batting_scores('[{"board":"c90","score":130000,"homers":18,"far":133}]')$q$);
+select pg_temp.record('バッティング: 見えるのは、自分とフレンドだけ',
+  pg_temp.batting_as(:'alice') = jsonb_build_object(
+    :'alice', jsonb_build_object('me', true, 'scores', jsonb_build_object('c90', 114560, 'derby', 21)),
+    :'bob', jsonb_build_object('me', false, 'scores', jsonb_build_object('c90', 120000, ((timezone('Asia/Tokyo', now()))::date)::text, 50000)))
+  and pg_temp.batting_as(:'carol') = jsonb_build_object(
+    :'carol', jsonb_build_object('me', true, 'scores', jsonb_build_object('c90', 130000))));
+select pg_temp.record('バッティング: きょうの20球は、きいた日のぶんだけ',
+  pg_temp.batting_as(:'alice', (timezone('Asia/Tokyo', now()))::date - 1) -> :'bob' -> 'scores' = jsonb_build_object('c90', 120000));
+select pg_temp.expect_count('バッティング: 表を直接読めるのは、自分の行だけ', :'alice', 'select * from public.batting_scores', 2);
+select pg_temp.expect_denied('バッティング: 表へ直接書けない', :'alice',
+  format($q$insert into public.batting_scores (user_id, board, score) values (%L, 'c70', 100000)$q$, :'alice'));
+select pg_temp.expect_denied('バッティング: 表を直接直せない', :'alice', $q$update public.batting_scores set score = 500000$q$);
+select pg_temp.expect_denied('バッティング: 知らない打席は送れない', :'alice',
+  $q$select public.record_batting_scores('[{"board":"c999","score":1000}]')$q$);
+select pg_temp.expect_denied('バッティング: ありえない点は送れない', :'alice',
+  $q$select public.record_batting_scores('[{"board":"c70","score":500010}]')$q$);
+select pg_temp.expect_denied('バッティング: 10点きざみでない点は送れない', :'alice',
+  $q$select public.record_batting_scores('[{"board":"c70","score":10001}]')$q$);
+select pg_temp.expect_denied('バッティング: 点のない記録は送れない', :'alice',
+  $q$select public.record_batting_scores('[{"board":"c70"}]')$q$);
+select pg_temp.expect_denied('バッティング: 前の日の20球は、あとから送れない', :'alice',
+  format($q$select public.record_batting_scores('[{"board":"%s","score":1000}]')$q$, (timezone('Asia/Tokyo', now()))::date - 2));
+select pg_temp.expect_denied('バッティング: 配列でないものは送れない', :'alice', $q$select public.record_batting_scores('{"board":"c70","score":1000}')$q$);
+select pg_temp.record('バッティング: だめだった送信で、記録は変わらない',
+  (select count(*) from public.batting_scores where user_id = :'alice') = 2);
+do $$
+begin
+  set local role anon;
+  perform public.get_friend_batting_scores(current_date);
+  raise exception 'anon can read';
+exception
+  when insufficient_privilege then
+    set local role postgres;
+    perform pg_temp.record('バッティング: ログインしていないと読めない', true);
+  when others then
+    set local role postgres;
+    perform pg_temp.record('バッティング: ログインしていないと読めない', false, sqlerrm);
+end $$;
+
 -- 後続のアカウント削除テストに影響しないよう、フレンド関係を戻しておく。
 delete from public.friendships where user_id in (:'alice', :'bob') and friend_user_id in (:'alice', :'bob');
 
@@ -1329,6 +1398,9 @@ select pg_temp.record('アカウント削除で赤コインの残高・台帳と
   and (select count(*) from public.pinball_scores) = 0
   and (select count(*) from public.user_pinball_parts) = 0
   and (select count(*) from public.pinball_stages) = 0);
+
+select pg_temp.record('アカウント削除でバッティングの記録も消える',
+  (select count(*) from public.batting_scores) = 0);
 
 -- -------------------------------------------------------------
 -- 結果

@@ -609,6 +609,42 @@
   box-shadow: inset 0 0 0 2.5px var(--yellow);
 }
 
+.shelf button[data-first] svg {
+  color: var(--yellow-deep);
+}
+
+/* 4つのときは、絵を上・字を下にして、1だんにおさめる */
+.shelf[data-four] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.shelf[data-four] button {
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  min-height: 62px;
+  padding: 5px 3px;
+  text-align: center;
+}
+
+.shelf[data-four] button > svg,
+.shelf[data-four] .shelfBat {
+  width: 26px;
+  height: 26px;
+}
+
+.shelf[data-four] button > span:last-child {
+  width: 100%;
+}
+
+.shelf[data-four] button > span:last-child > small {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .shelfBat {
   flex: none;
   width: 40px;
@@ -1952,6 +1988,361 @@
   background: var(--paper);
 }
 
+.resultFoot[data-three] {
+  grid-template-columns: auto 1fr 1.2fr;
+  gap: 8px;
+}
+
+.showButton {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 1px;
+  min-width: 58px;
+  min-height: 50px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--cream);
+  box-shadow: inset 0 0 0 2px var(--line);
+  font-size: 12px;
+  line-height: 1.1;
+}
+
+.game .showButton {
+  color: var(--green);
+}
+
+.showButton:disabled {
+  opacity: 0.6;
+}
+
+/* ---------- フレンドとくらべる ---------- */
+
+.friendList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.friendRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 50px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: inset 0 0 0 1.5px var(--line);
+}
+
+.friendRow[data-me] {
+  background: #fff1c4;
+  box-shadow: inset 0 0 0 2px var(--yellow);
+}
+
+.friendRow > b {
+  flex: none;
+  min-width: 34px;
+  font-size: 18px;
+  font-weight: 400;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.friendRow > b small {
+  font-size: 11px;
+}
+
+.friendRow > b[data-rank="1"] {
+  color: #a66a00;
+}
+
+.friendRow > b[data-rank="2"] {
+  color: #546b7b;
+}
+
+.friendRow > b[data-rank="3"] {
+  color: #96521f;
+}
+
+.face {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 16px;
+}
+
+.face img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.friendName {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+}
+
+.friendName strong {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+.friendName strong > span,
+.friendName > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.friendName em {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--green);
+  color: #fff;
+  font-size: 10px;
+  font-style: normal;
+}
+
+.friendName > small {
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.friendScore {
+  flex: none;
+  font-size: 18px;
+  white-space: nowrap;
+}
+
+.friendScore small {
+  margin-left: 1px;
+  font-size: 11px;
+}
+
+.boards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.boards button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 46px;
+  padding: 3px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--cream);
+  box-shadow: inset 0 0 0 1.5px var(--line);
+}
+
+.boards b {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.boards small {
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.boards small[data-first] {
+  color: #a66a00;
+}
+
+.game .boards button[aria-pressed="true"] {
+  background: var(--green);
+  box-shadow: none;
+  color: #fff;
+}
+
+.boards button[aria-pressed="true"] small {
+  color: #ffe38f;
+}
+
+.boardName {
+  margin: 14px 0 0;
+  font-size: 17px;
+  font-weight: 400;
+}
+
+.standing {
+  margin: 1px 0 9px;
+  color: var(--ink-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.friendWait {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 26px 10px 14px;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.friendNote {
+  margin: 12px 0 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.game .friendNote a {
+  display: inline-block;
+  padding: 9px 4px;
+  color: #17614a;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.friendBox {
+  margin-top: 13px;
+}
+
+.friendBox header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.friendBox h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.friendBox h3 b {
+  color: var(--red);
+  font-size: 19px;
+  font-weight: 400;
+}
+
+.friendBox header button {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.game .friendBox header button {
+  color: #17614a;
+}
+
+.passed {
+  margin: 0 0 7px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: var(--red);
+  color: #fff;
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: center;
+  text-wrap: balance;
+  animation: pop-in 0.42s 0.5s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+@keyframes pop-in {
+  from {
+    transform: scale(0.7);
+    opacity: 0;
+  }
+}
+
+/* ---------- フレンドに見せる ---------- */
+
+.share {
+  display: grid;
+  gap: 10px;
+}
+
+.shareCard {
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: min(100%, 300px, 37vh);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--cream);
+  box-shadow: 0 3px 14px rgba(17, 58, 48, 0.24);
+}
+
+.shareCard img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.share textarea {
+  width: 100%;
+  min-height: 106px;
+  padding: 9px 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 13px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  /* 16px より小さいと、iPhone で画面が拡大する */
+  font-size: 16px;
+  line-height: 1.45;
+  resize: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.share .friendNote {
+  margin: 0;
+}
+
+.shareError {
+  margin: 0;
+  color: #b3261a;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.shareDone {
+  margin: 4px 0;
+  font-size: 19px;
+  text-align: center;
+}
+
+.shareButtons {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 9px;
+  padding-bottom: 5px;
+}
+
 /* ---------- シート ---------- */
 
 .sheetBack {
@@ -1978,6 +2369,11 @@
 
 .sheet[data-wide] {
   max-width: 600px;
+}
+
+/* 中身を切りかえても、高さが変わらないように（ボタンが指の下から動かない） */
+.sheet[data-tall] {
+  height: min(88%, 620px);
 }
 
 .sheetHead {
@@ -2553,6 +2949,35 @@
 }
 
 @media (max-height: 480px) {
+  .boards {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  /* 横長では、カードを左・文とボタンを右に */
+  .share {
+    grid-template-columns: min(46%, 56vh) minmax(0, 1fr);
+    align-content: center;
+    column-gap: 14px;
+  }
+
+  .shareCard {
+    grid-row: 1 / span 3;
+    align-self: center;
+    width: 100%;
+  }
+
+  .shelf[data-four] button {
+    min-height: 50px;
+    padding: 3px;
+  }
+
+  .shelf[data-four] button > svg,
+  .shelf[data-four] .shelfBat {
+    width: 21px;
+    height: 21px;
+  }
+
   /* 横長の画面では、案内がストライクゾーンにかぶらないように、左下へ */
   .tapHint {
     position: fixed;
