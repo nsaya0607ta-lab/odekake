@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import type { BatSpec } from "@/lib/games/batting/bats";
 import type { ThemeId } from "@/lib/games/batting/cages";
-import { DOG_HOME, DOG_REACT, DOG_SPEED, SWING_LEAD, targetOf, TOUCH_RATIO, ZONE } from "@/lib/games/batting/config";
+import { BEST_DY, DOG_HOME, DOG_REACT, DOG_SPEED, SWING_LEAD, targetOf, TOUCH_RATIO, ZONE } from "@/lib/games/batting/config";
 import { bestTiming, fairWindow, gapOf, meet, reachY } from "@/lib/games/batting/contact";
 import { fly, flightAt } from "@/lib/games/batting/flight";
 import { PITCH_KINDS, pitchAt, pitchTime } from "@/lib/games/batting/pitch";
@@ -45,8 +45,8 @@ export type Plan = {
   ring: boolean;
 };
 
-/** ずれの説明（ひとこと用）。n はタイミングのずれ、best はこのコースでいちばん飛ぶタイミング（どちらもファウルまでの何倍か）。under・over は、バットが球の下・上を通った。tip・grip は、先っぽ・根もと */
-export type Slip = { n: number; best: number; why: "early" | "late" | "under" | "over" | "tip" | "grip" | null };
+/** ずれの説明（ひとこと用）。n はタイミングのずれ、best はこのコースでいちばん飛ぶタイミング（どちらもファウルまでの何倍か）。under・over は、バットが球の下・上を通った（level は、まんなかに近くて、上がりきらない）。tip・grip は、先っぽ・根もと */
+export type Slip = { n: number; best: number; why: "early" | "late" | "under" | "over" | "level" | "tip" | "grip" | null };
 
 export type EngineEvents = {
   onIntro: () => void;
@@ -352,7 +352,7 @@ export class BattingEngine {
 
   private wearStyle(): void {
     this.style = this.nextStyle;
-    this.ghost.setStyle(this.style, this.plan!.bat.meet);
+    this.ghost.setStyle(this.style);
     this.bat.setThick(this.style.thick);
   }
 
@@ -554,11 +554,12 @@ export class BattingEngine {
     if (plan.aim === "self") {
       const { dx, dy } = gapOf(this.pitch!, this.aim, plan.hand);
       if (!c) return Math.abs(dy) > reachY(plan.bat, this.style) ? (dy > 0 ? "under" : "over") : dx > 0 ? "tip" : "grip";
-      if (dy > 0.066) return "under";
-      if (dy < 0) return "over";
+      if (dy > BEST_DY + 0.032) return "under";
+      if (dy < BEST_DY - 0.034) return "over";
       if (dx > 0.17) return "tip";
       if (dx < -0.22) return "grip";
     }
+    if (plan.aim === "self" && c && gapOf(this.pitch!, this.aim, plan.hand).dy < BEST_DY - 0.016) return "level";
     return Math.abs(off) > 0.3 ? time : null;
   }
 

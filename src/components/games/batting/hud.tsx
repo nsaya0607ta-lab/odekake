@@ -108,6 +108,7 @@ export function slipText({ n, best, why }: Slip, miss: boolean): string {
   if (why === "late") return far ? "おそすぎ！" : off < 0.45 ? "" : best < -0.25 ? "内角は、もっと早めに" : "すこしおそい";
   if (why === "under") return miss ? "球の下を振った" : "球の下をたたいた";
   if (why === "over") return miss ? "球の上を振った" : "球の上をたたいた";
+  if (why === "level") return "もうすこし下をねらうと、高く上がる";
   if (why === "tip") return miss ? "先がとどかない" : "先っぽに当たった";
   if (why === "grip") return miss ? "近すぎて、当たらない" : "根もとで、つまった";
   return "";
@@ -167,7 +168,7 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
   const last = s.call?.result;
   const lastRate = s.balls[s.balls.length - 1]?.streak ?? 1;
   const good = !!last && last.points > 0;
-  const tip = last && !last.just && last.kind !== "homer" ? slipText(s.call!.slip, last.kind === "miss") : "";
+  const tip = last && last.kind !== "homer" && (!last.just || s.call!.slip.why === "level") ? slipText(s.call!.slip, last.kind === "miss") : "";
   const waiting = !s.flying && !s.call && !!s.pitch;
   const guide = newcomer && s.index < 4 && !s.flying && !s.call;
   return (

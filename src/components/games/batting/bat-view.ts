@@ -1,10 +1,9 @@
 /** バットの形と、スイングの動き。持っているのは、フレブルのなかまの前あし */
 import * as THREE from "three";
-import { BAT_TILT, BEST_DY } from "@/lib/games/batting/config";
+import { BAT_TILT } from "@/lib/games/batting/config";
 import type { SwingSpec } from "@/lib/games/batting/swings";
 import type { BatId, Hand } from "@/lib/games/batting/types";
 import { Builder } from "./build";
-import { sweetTexture } from "./textures";
 
 /** 根もと（にぎり）から、しんまでの長さ（m） */
 export const SWEET = 0.68;
@@ -269,7 +268,8 @@ export class BatView {
 /**
  * ねらいの影：当たる瞬間に、バットがどこを横切るか
  * =============================================================
- * 手に持っているのと同じ形を、当たる瞬間の向き・場所に、すきとおらせて出す。ここに球が重なれば当たる
+ * 手に持っているのと同じ形を、当たる瞬間の向き・場所に、すきとおらせて出す。ここに球が重なれば当たる。
+ * いちばん飛ぶところのしるしは出さない（打つまえに、結果がわかってしまうため）
  */
 export class BatGhost {
   readonly root = new THREE.Group();
@@ -285,7 +285,6 @@ export class BatGhost {
     depthWrite: false,
     side: THREE.BackSide,
   });
-  private sweet: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 
   constructor() {
     const dir = v(1, -BAT_TILT, 0).normalize();
@@ -299,10 +298,7 @@ export class BatGhost {
       this.body.add(mesh);
       return mesh;
     });
-    this.sweet = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.13), new THREE.MeshBasicMaterial({ map: sweetTexture(), transparent: true, depthTest: false, depthWrite: false, fog: false, side: THREE.DoubleSide }));
-    this.sweet.position.set(0, BEST_DY, 0.07);
-    this.sweet.renderOrder = 16;
-    this.root.add(this.body, this.sweet);
+    this.root.add(this.body);
     this.root.visible = false;
   }
 
@@ -313,10 +309,9 @@ export class BatGhost {
     this.root.scale.x = hand === "right" ? 1 : -1;
   }
 
-  /** 振りかたで、太さ・しんの広さ・ふちの色が変わる */
-  setStyle(style: SwingSpec, meet: number): void {
+  /** 振りかたで、太さ・ふちの色が変わる */
+  setStyle(style: SwingSpec): void {
     for (const m of this.meshes) m.scale.set(SCALE * style.thick, SCALE, SCALE * style.thick);
-    this.sweet.scale.set(meet * style.meet, meet * style.meet, 1);
     (this.rim.uniforms.uColor!.value as THREE.Color).set(style.color);
   }
 
@@ -326,6 +321,5 @@ export class BatGhost {
     this.root.position.set(x, y, 0);
     this.fill.opacity = 0.62 * k;
     this.rim.uniforms.uAlpha!.value = 0.95 * k;
-    this.sweet.material.opacity = k;
   }
 }
