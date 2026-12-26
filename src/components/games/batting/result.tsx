@@ -77,7 +77,7 @@ export function ResultCard({ f, audio, pictures, hidden, onWatch, onAgain, onLob
     const t = window.setTimeout(() => setGo(true), 260);
     const { medal, newStamps } = report;
     if (audio) {
-      if (report.best || medal) audio.chime(Math.min(2, medal), 1.35);
+      audio.result(report.best || medal > 0, Math.min(2, medal));
       newStamps.slice(0, 8).forEach((_, i) => audio.stamp(1.75 + i * 0.16));
     }
     return () => window.clearTimeout(t);

@@ -283,7 +283,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
         const reached = (balls: readonly BallResult[]) => goals?.filter((g) => value(balls) >= g).length ?? 0;
         const medal = reached(all);
         const fresh = medal > reached(all.slice(0, -1)) ? (medal as Medal) : 0;
-        if (fresh) audio.current?.chime(fresh - 1, 0.2);
+        if (fresh) audio.current?.medal(fresh - 1);
         change({ call: { id: id(), result, slip, medal: fresh }, slip: result.err === null ? null : { id: id(), slip }, balls: [...all], flying: false, ...(result.wide || fresh ? { shout: { id: id(), text: fresh ? `${MEDAL_NAME[fresh]}！` : "広角打法！" } } : null), word: result.kind === "miss" ? { id: id(), text: "ブンッ", power: 0.3 } : null });
       },
       onClear: () => change({ word: null, call: null, shout: null, flying: false }),

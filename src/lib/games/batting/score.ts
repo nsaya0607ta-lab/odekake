@@ -33,6 +33,11 @@ export type Run = {
 };
 export const NEW_RUN: Run = { streak: 0, ways: [] };
 
+/** 特大ホームランになる飛距離（m） */
+export const GRAND_CARRY = 125;
+/** とくべつなホームラン（特大・広角打法・金のボール）。いちばん豪華な曲が鳴る */
+export const isGrand = (b: BallResult): boolean => b.kind === "homer" && (b.carry >= GRAND_CARRY || b.wide || b.gold);
+
 /** いま、ホームランのしるしがついている向き */
 export const waysOf = (balls: readonly BallResult[]): readonly Way[] => balls.reduce<Way[]>((w, b) => (b.wide ? [] : b.kind === "homer" && b.way && !w.includes(b.way) ? [...w, b.way] : w), []);
 

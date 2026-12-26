@@ -5,7 +5,7 @@ import type { BatSpec } from "@/lib/games/batting/bats";
 import { targetOf, TOUCH_RATIO, JUST_RATIO } from "@/lib/games/batting/config";
 import { PITCH_KINDS } from "@/lib/games/batting/pitch";
 import { LINER_HEIGHT, MOON_HEIGHT, type Medal } from "@/lib/games/batting/progress";
-import { derbyOuts, formatPoints, POINTS, waysOf } from "@/lib/games/batting/score";
+import { derbyOuts, formatPoints, GRAND_CARRY, POINTS, waysOf } from "@/lib/games/batting/score";
 import { SWINGS, type SwingId } from "@/lib/games/batting/swings";
 import type { AimMode, BallResult, Hand, Pitch, Way } from "@/lib/games/batting/types";
 import styles from "./batting.module.css";
@@ -86,7 +86,7 @@ export function hitWord(bat: BatSpec, quality: number, just: boolean): string {
 
 export function resultTitle(r: BallResult): string {
   if (r.kind === "homer") {
-    if (r.carry >= 125) return "特大ホームラン！";
+    if (r.carry >= GRAND_CARRY) return "特大ホームラン！";
     if (r.apex <= LINER_HEIGHT) return "弾丸ホームラン！";
     return r.apex >= MOON_HEIGHT ? "お月さまホームラン！" : "ホームラン！";
   }

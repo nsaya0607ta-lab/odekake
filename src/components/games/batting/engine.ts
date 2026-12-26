@@ -12,7 +12,7 @@ import { BEST_DY, DOG_HOME, DOG_REACT, DOG_SPEED, fenceAt, SWING_LEAD, targetOf,
 import { bestTiming, fairWindow, gapOf, meet, reachY } from "@/lib/games/batting/contact";
 import { fly, flightAt } from "@/lib/games/batting/flight";
 import { markAt, PITCH_KINDS, pitchAt, pitchTime } from "@/lib/games/batting/pitch";
-import { derbyOuts, NEW_RUN, scoreHit, scoreMiss, type Run } from "@/lib/games/batting/score";
+import { derbyOuts, isGrand, NEW_RUN, scoreHit, scoreMiss, type Run } from "@/lib/games/batting/score";
 import { SWINGS, swingOf, type SwingId } from "@/lib/games/batting/swings";
 import type { AimMode, BallResult, Contact, Flight, Hand, Pitch, TargetId } from "@/lib/games/batting/types";
 import { Arc } from "./arc";
@@ -824,7 +824,8 @@ export class BattingEngine {
       const down = this.splash!.t;
       this.resultAt = Math.max(over!.t + 0.45, Math.min(down + 0.08, over!.t + 1.5), lastHit ? lastHit + 0.3 : 0);
       this.endAt = Math.max(this.resultAt, Math.min(down + 0.5, over!.t + 2.4));
-      this.hold = 1.45;
+      // 豪華な曲のときは、曲の山がきけるように、すこし長く
+      this.hold = isGrand(result) ? 2.1 : 1.45;
     } else if (!f.fair) {
       this.resultAt = 0.55;
       this.endAt = Math.min(f.time, 1.1);
@@ -1128,8 +1129,9 @@ export class BattingEngine {
   private homerun(x: number, z: number): void {
     const { audio, calm } = this.opts;
     const next = this.homers + 1;
+    const r = this.pending?.result ?? this.best?.result;
     audio.cheer(1, 3);
-    audio.fanfare();
+    audio.homer(!!r && isGrand(r));
     this.world.celebrate(this.now + 3.4);
     this.world.crowd.cheer(1, 3.4);
     this.world.crowd.focus(x, z, 4);
