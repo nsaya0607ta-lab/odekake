@@ -25,7 +25,8 @@ import { SWINGS, type SwingId } from "@/lib/games/batting/swings";
 import type { AimMode, Hand, Pitch, PitchKind } from "@/lib/games/batting/types";
 import { BatterBox, LAG } from "./box";
 import { Cast, type Man } from "./cast";
-import { ballShot, camOf, changeShot, finaleShot, fistShot, introShot, lobbyShot, moundShot, newShot, plateShot, slowShot, welcomeShot } from "./duel-shots";
+import { ballShot, camOf, changeShot, dropShot, finaleShot, fistShot, introShot, lobbyShot, moundShot, newShot, plateShot, slowShot, welcomeShot } from "./duel-shots";
+import { clearView, Lane, splashBall, splashDown, splashGone, splashOf, spotOf, type Splash, type Spot as Drop } from "./landing";
 import type { Guest, Stage } from "./engine";
 import { Mound } from "./mound";
 import { boasting, catching, cheer, facing, GUARD, gutsy, judging, leading, mirror, pitching, ready, running, setting, sorry, squat, throwing, type Pose } from "./poses3d";
@@ -136,6 +137,11 @@ export class DuelEngine implements Guest {
   private called = false;
   private ft = 0;
   private resultAt = 0;
+  /** ホームランの、落ちるところと、そこを見とどけるカメラ */
+  private drop: { splash: Splash; spot: Drop; eye: { x: number; y: number; z: number }; down: boolean; marked: boolean } | null = null;
+  private lane = new Lane();
+  /** 打球を見せる速さ（長いホームランは、すこし早め。「打つ」と同じ） */
+  private pace = 1;
   private eventAt = 0;
   private tossAt = 0;
   private outAt = 0;
@@ -251,6 +257,7 @@ export class DuelEngine implements Guest {
   }
 
   dispose(): void {
+    this.stage.mark.hide();
     this.stage.world.scene.remove(this.root);
     this.cast.dispose();
     this.root.traverse((o) => {
@@ -384,6 +391,7 @@ export class DuelEngine implements Guest {
 
   private go(phase: Phase): void {
     this.phase = phase;
+    if (phase !== "field") this.stage.mark.hide();
     this.since = 0;
   }
 
@@ -748,7 +756,7 @@ export class DuelEngine implements Guest {
         this.ft = 0;
       }
     } else if (this.phase === "field") {
-      this.field(dt);
+      this.field(dt * this.pace);
     } else if (this.phase === "slow") {
       this.pt += dt * SLOW.rate * (this.pt < 0 ? 1.6 : 1);
       this.arm = this.dur + this.pt;
@@ -861,11 +869,46 @@ export class DuelEngine implements Guest {
     this.eventAt = this.tossAt = this.outAt = 0;
     this.called = false;
     this.resultAt = play.kind === "homer" ? (t.flight!.events.find((e) => e.type === "over")?.t ?? 2) + 0.1 : play.kind === "foul" ? 0.35 : play.outs.length ? play.outs[play.outs.length - 1]!.t + 0.08 : play.at.t + 0.25;
+    this.planDrop(play.kind === "homer" ? t.flight : null);
     for (const r of this.cast.runners) r.step = 0;
     if (play.kind !== "foul") [...play.runs].sort((a, b) => b.from - a.from).forEach((r, i) => this.cast.runnerAs(i, r.runner.id));
     for (const id of POSITIONS) this.cast.men[id].step = 0;
     this.board("");
     this.events.onHit(t, this.slip);
+  }
+
+  /** ホームランの、落ちるところと、カメラの止まるところを決めておく */
+  private planDrop(f: Turn["flight"] | null): void {
+    const { world } = this.stage;
+    this.drop = null;
+    this.pace = 1;
+    if (!f) return;
+    const splash = splashOf(f, world);
+    const spot = spotOf(f, splash)!;
+    const far = Math.hypot(spot.x, spot.z);
+    const k = (far - 27) / far;
+    const eye = { x: spot.x * k, y: 0, z: spot.z * k };
+    eye.y = spot.hit ? Math.max(8.5, spot.y * 0.8) : clearView(world, eye, spot, Math.max(spot.y + 11, 15));
+    this.lane.plan(world, spot.x / far, spot.z / far, 60, far * k);
+    this.drop = { splash, spot, eye, down: false, marked: false };
+    this.pace = clamp(0.85 + spot.t * 0.11, 1, 1.5);
+  }
+
+  /** 落ちた音と光、飛距離のふだ */
+  private playDrop(): void {
+    const d = this.drop;
+    if (!d) return;
+    const { fx, audio, theme, mark, calm } = this.stage;
+    if (!d.marked && this.ft >= d.spot.t) {
+      d.marked = true;
+      mark.show(d.spot, this.turn!.flight!.carry, this.batting, d.spot.hit);
+      audio.landed(this.batting);
+    }
+    if (!d.down && this.ft >= d.splash.t) {
+      d.down = true;
+      splashDown(d.splash, fx, audio, theme());
+      if (d.splash.kind === "stand" && !calm) this.stage.world.crowd.focus(d.splash.x, d.splash.z, 2);
+    }
   }
 
   private field(dt: number): void {
@@ -888,6 +931,7 @@ export class DuelEngine implements Guest {
         fx.sparkle(e.x, e.y, e.z, 14, 5, "#ffffff", 0.5);
       } else if (e.type === "over") this.homerun(e.x, e.y, e.z);
     }
+    this.playDrop();
     // 捕る・投げる・塁につく音
     const grabs = [play.at.t, ...play.tosses.map((s) => s.t1)];
     if (play.by !== null) while (this.tossAt < grabs.length && grabs[this.tossAt]! <= this.ft) {
@@ -917,9 +961,11 @@ export class DuelEngine implements Guest {
       this.events.onCall(t, this.next!, this.slip);
     }
     const mine = batting && play.kind === "homer";
-    const stay = play.kind === "foul" ? 0.75 : mine ? 1.5 : play.kind === "homer" ? 2 : 1.15;
-    const end = play.kind === "foul" ? this.resultAt : Math.max(this.resultAt, Math.min(play.end, this.resultAt + 3.2));
-    if (!this.called || (this.ft <= (mine ? this.resultAt : end) + stay && !(this.rush && this.ft > this.resultAt + 0.45))) return;
+    // ホームランは、落ちるまで見とどけて、飛距離のふだを読む時間をとる
+    const { drop } = this;
+    const stay = play.kind === "foul" ? 0.75 : drop ? (mine ? 1.7 : 1.3) * this.pace : 1.15;
+    const end = play.kind === "foul" ? this.resultAt : drop ? drop.spot.t : Math.max(this.resultAt, Math.min(play.end, this.resultAt + 3.2));
+    if (!this.called || (this.ft <= end + stay && !(this.rush && this.ft > this.resultAt + 0.45))) return;
     if (mine && !this.rush) {
       this.go("welcome");
       this.cut = true;
@@ -1253,16 +1299,19 @@ export class DuelEngine implements Guest {
         fx.tail.update((k, out) => void pitchAt(pitch!, Math.max(0, this.mittAt - k * step), out), () => 0.04 * (1 - this.since / 0.8), cam);
       }
     } else if (phase === "field") {
-      ballAt(turn!.play!, turn!.flight!, this.ft, this.ballPos);
+      const { drop } = this;
+      if (drop && this.ft > drop.splash.t) splashBall(drop.splash, this.ft - drop.splash.t, this.ballPos);
+      else ballAt(turn!.play!, turn!.flight!, this.ft, this.ballPos);
+      if (drop && splashGone(drop.splash, this.ft - drop.splash.t)) mesh.visible = false;
       const d = cam.distanceTo(this.ballPos);
       const px = this.size.h / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * d);
       size = Math.max(0.05, 3.4 / px);
       ball.spin(dt * 26);
-      if (turn!.play!.by === null || this.ft < turn!.play!.at.t) {
+      if (drop ? this.ft < drop.splash.t + 0.25 : turn!.play!.by === null || this.ft < turn!.play!.at.t) {
         tail.visible = true;
         fx.tail.update((k, out) => void flightAt(turn!.flight!, Math.max(0, this.ft - k * 0.016), out), () => size * 0.9, cam);
       }
-      ballShadow.visible = true;
+      ballShadow.visible = !drop || this.ft < drop.splash.t;
       const y = Math.max(0, this.ballPos.y);
       ballShadow.position.set(this.ballPos.x, 0.03, this.ballPos.z);
       ballShadow.scale.setScalar(clamp(1.4 + y * 0.12, 1.4, 5));
@@ -1288,7 +1337,10 @@ export class DuelEngine implements Guest {
     const { w, h } = this.size;
     const { want, shot, phase, batting } = this;
     const view = { w, h, tall: h > w, calm: this.stage.calm, time: this.time, since: this.since, side: this.side };
-    if (phase === "field") ballShot(want, view, this.ballPos, this.ft, this.turn!.play!);
+    if (phase === "field") {
+      ballShot(want, view, this.ballPos, this.ft, this.turn!.play!);
+      if (this.drop && !this.stage.calm) dropShot(want, view, this.ft, this.drop, this.lane);
+    }
     else if (phase === "fist") fistShot(want, view);
     else if (phase === "slow") slowShot(want, view, this.batHand === "right" ? 1 : -1, this.ballPos);
     else if (phase === "welcome") welcomeShot(want, view);

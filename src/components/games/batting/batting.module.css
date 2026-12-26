@@ -1184,7 +1184,7 @@
 }
 
 .flying b {
-  font-size: 46px;
+  font-size: 54px;
   font-weight: 400;
   line-height: 1;
 }
@@ -1243,8 +1243,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+.callCarry span {
+  margin-right: 7px;
+  font-size: 19px;
+}
+
 .callCarry b {
-  font-size: 50px;
+  font-size: 54px;
   font-weight: 400;
   line-height: 1;
 }
@@ -2967,6 +2972,11 @@
   .call strong,
   .call[data-kind="homer"] strong {
     font-size: min(12cqh, 56px);
+  }
+
+  /* 着いたところは左に見せて、結果の字は右に */
+  .call[data-side] {
+    left: 47%;
   }
 
   .sheetBack,

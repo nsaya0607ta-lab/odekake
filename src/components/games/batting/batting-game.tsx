@@ -651,7 +651,7 @@ function Lobby({ save, mode, today, ready, pictures, friends, role, duel, onRole
                       </span>
                       <span className={styles.cageName}>{c.name}</span>
                       <span className={styles.cageLevel} aria-hidden="true">
-                        {[1, 2, 3, 4, 5].map((n) => (
+                        {Array.from({ length: Math.max(5, c.level) }, (_, i) => i + 1).map((n) => (
                           <i key={n} data-on={n <= c.level || undefined} />
                         ))}
                       </span>

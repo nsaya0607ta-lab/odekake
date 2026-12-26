@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import type { Play } from "@/lib/games/batting/pitching/defense";
 import { FOV, HOME_POS } from "./box";
+import type { Lane, Spot } from "./landing";
 
 export type Shot = { pos: THREE.Vector3; look: THREE.Vector3; fov: number; /** 画面のまんなかを、右・上へずらすわりあい */ across: number; shift: number; /** 前のカメラから、近づく速さ */ speed: number };
 export const newShot = (): Shot => ({ pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 6, across: 0, shift: 0, speed: 9 });
@@ -65,6 +66,22 @@ export function ballShot(s: Shot, v: View, b: THREE.Vector3, t: number, play: Pl
   // 高く上がった球と、下で待つ人が、いっしょに見えるように
   const up = (4.6 + (homer ? 4 : b.y * 0.42)) / far;
   s.fov = clamp((Math.atan(Math.max(across, up)) * 360) / Math.PI, 7, 64);
+}
+
+/** ホームラン：打球を追いかけて柵をこえ、落ちるところを、手前の高いところから見とどける。ballShot のあとに、かさねて使う */
+export function dropShot(s: Shot, v: View, t: number, drop: { spot: Spot; eye: { x: number; y: number; z: number } }, lane: Lane): void {
+  const { spot, eye } = drop;
+  const k = smooth(smooth(clamp((t - 0.7) / (spot.t - 1), 0, 1)));
+  if (k <= 0) return;
+  s.pos.set(s.pos.x + (eye.x - s.pos.x) * k, s.pos.y + (eye.y - s.pos.y) * k, s.pos.z + (eye.z - s.pos.z) * k);
+  if (s.pos.z < 0) s.pos.y = Math.max(s.pos.y, lane.at(Math.hypot(s.pos.x, s.pos.z)));
+  if (t > spot.t) s.look.set(spot.x, spot.y + 1, spot.z);
+  s.fov += ((v.tall ? 50 : 40) - s.fov) * k;
+  // 横長の画面では、着くところを左へよせる（右には、結果の字が出る）
+  if (!v.tall) {
+    s.across = 0.27 * k;
+    s.shift = -0.1 * k;
+  }
 }
 
 /** 三振のあと：ガッツポーズのピッチャー */

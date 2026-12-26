@@ -294,10 +294,11 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
       </div>
 
       {last ? (
-        <div key={`c${s.call!.id}`} className={styles.call} data-kind={last.kind} data-good={good || undefined}>
+        <div key={`c${s.call!.id}`} className={styles.call} data-kind={last.kind} data-side={(last.land && last.kind !== "foul" && !last.caught) || undefined} data-good={good || undefined}>
           <strong>{resultTitle(last)}</strong>
           {last.land && last.kind !== "foul" ? (
             <p className={styles.callCarry}>
+              {last.caught ? null : <span>飛距離</span>}
               <b><Tenth value={last.carry} /></b>
               <small>m</small>
             </p>

@@ -419,6 +419,8 @@ function verify() {
     for (let v = 55; v < 165; v += 1) ok(G.windowOf(any, { speed: v + 1 }) <= G.windowOf(any, { speed: v }) && G.windowOf(any, { speed: v }) >= 0.88 && G.windowOf(any, { speed: v }) <= 1.35, `ランダム：${v}km/h のタイミングの広さ`);
     const days = Array.from({ length: 120 }, (_, i) => new Date(Date.UTC(2026, 11, 25 + i)).toISOString().slice(0, 10));
     ok(new Set(days.map((d) => G.dailyOf(d, 20).cage.id)).size === G.CAGES.length, "きょうの20球に、出てこない打席がある");
+    // 160 をふやすまえの日の「きょうの20球」は、前のまま
+    ok(["2026-12-25", "2026-12-26", "2026-12-27", "2026-12-31"].map((d) => G.dailyOf(d, 20).cage.id).join() === "c70,c150,c110,cany", "前の日の「きょうの20球」が変わった");
     ok(days.every((d) => JSON.stringify(G.dailyOf(d, 20)) === JSON.stringify(G.dailyOf(d, 20))), "きょうの20球が毎回ちがう");
     ok(new Set(days.map((d) => JSON.stringify(G.dailyOf(d, 20).pitches))).size === days.length, "ちがう日に同じ配球");
     let slow = 0;
@@ -525,8 +527,9 @@ function verify() {
     ok(Y.boardMedal("c90", G.cageOf("c90").medals[3]) === 4 && Y.boardMedal("derby", G.DERBY_MEDALS[0]) === 1 && Y.boardMedal("daily", 90000) === 0, "くらべるときのメダル");
 
     // データベースの決まり（板の名前・上限）が、アプリと同じか
+    const boards = readFileSync(new URL("../supabase/migrations/20261227090000_batting_scores_160.sql", import.meta.url), "utf8");
     const sql = readFileSync(new URL("../supabase/migrations/20261226140000_batting_scores.sql", import.meta.url), "utf8");
-    ok(sql.includes(`board in (${[...G.CAGES.map((c) => c.id), "derby"].map((id) => `'${id}'`).join(", ")})`) && Y.BOARDS.length === G.CAGES.length + 2, "データベースの、板の名前がちがう");
+    ok(boards.includes(`board in (${[...G.CAGES.map((c) => c.id), "derby"].map((id) => `'${id}'`).join(", ")})`) && Y.BOARDS.length === G.CAGES.length + 2, "データベースの、板の名前がちがう");
     ok(sql.includes(`then score <= ${Y.MAX_DERBY} else score <= ${Y.MAX_POINTS} and`) && sql.includes(`then ${Y.MAX_DERBY} else ${C.GAME_BALLS} end`), "データベースの、点の上限がちがう");
   });
 

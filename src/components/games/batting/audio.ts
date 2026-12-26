@@ -45,6 +45,7 @@ const SONGS: Record<ThemeId, Song> = {
   matsuri: { root: 57, beat: 0.235, lead: "flute", drums: "festival", swing: 0.22 },
   yuki: { root: 65, beat: 0.34, lead: "bell", drums: "none", swing: 0 },
   hoshi: { root: 59, beat: 0.28, lead: "bell", drums: "soft", swing: 0.08 },
+  aurora: { root: 62, beat: 0.25, lead: "bell", drums: "soft", swing: 0.06 },
   momiji: { root: 64, beat: 0.255, lead: "flute", drums: "soft", swing: 0.2 },
 };
 
@@ -563,6 +564,12 @@ export class BattingAudio {
     for (let i = 0; i < 5; i += 1) this.puff(1900, 1300, 0.03, 0.09 / (i + 1), { delay: 0.05 + i * 0.045, q: 3 });
   }
 
+  /** 落ちたところに、飛距離のふだが立つ */
+  landed(homer: boolean): void {
+    this.tone(homer ? 150 : 180, 62, 0.16, homer ? 0.4 : 0.2);
+    for (const [i, m] of (homer ? [79, 84, 91] : [76, 83]).entries()) this.tone(mtof(m), mtof(m), 0.24, homer ? 0.12 : 0.07, { type: "triangle", delay: 0.05 + i * 0.06, echo: 0.2 });
+  }
+
   caught(): void {
     this.puff(1100, 380, 0.07, 0.3, { q: 0.8, echo: 0.2 });
     this.tone(210, 110, 0.09, 0.26);
@@ -923,6 +930,10 @@ export class BattingAudio {
       for (let i = 0; i < 9; i += 1) this.tone(base * 0.97, base, 0.05, 0.03 * Math.sin(((i + 2) / 11) * Math.PI), { delay: i * 0.066, dest });
       for (let i = 0; i < 12; i += 1) this.tone(base * 1.02, base * 1.025, 0.03, 0.024 * (1 - i / 14), { delay: 0.64 + i * 0.026, dest });
       return 2.6 + r() * 3;
+    }
+    if (this.song === "aurora") {
+      // 北の空の、氷がふれあうような音
+      for (let i = 0; i < 4; i += 1) this.tone(2350 * [1, 1.25, 1.5, 1.875, 2][Math.floor(r() * 5)]!, 2350, 0.9, 0.012, { delay: i * (0.3 + r() * 0.5), dest, echo: 0.4 });
     }
     // 雪の夜の、風
     this.puff(330, 520, 4.4, 0.075, { attack: 2, q: 1.8, dest });

@@ -13,6 +13,8 @@ type Rpc = {
 
 // マイグレーション（20261226140000）がまだのときは、エラーではなく「準備中」として返す
 const UNAVAILABLE_CODES = new Set(["42P01", "42883", "PGRST202", "PGRST205"]);
+/** データベースの決まり（板の名前）に合わない */
+const CHECK_VIOLATION = "23514";
 const NO_STORE = { headers: { "Cache-Control": "no-store" } };
 const MAX_SCORES = 10;
 
@@ -52,7 +54,12 @@ export async function POST(request: Request) {
 
   const rpc = supabase.rpc.bind(supabase) as unknown as Rpc;
   if (scores.length) {
-    const { error } = await rpc("record_batting_scores", { p_scores: scores });
+    let { error } = await rpc("record_batting_scores", { p_scores: scores });
+    // 160 のマイグレーション（20261227090000）がまだのデータベース：ほかの打席の記録だけでも送る（160 は、つぎに開いたときに、また送る）
+    if (error?.code === CHECK_VIOLATION && scores.some((s) => s!.board === "c160")) {
+      const rest = scores.filter((s) => s!.board !== "c160");
+      error = rest.length ? (await rpc("record_batting_scores", { p_scores: rest })).error : null;
+    }
     if (error) {
       if (error.code && UNAVAILABLE_CODES.has(error.code)) return NextResponse.json({ ready: false }, NO_STORE);
       console.error("Failed to record batting scores", { code: error.code, message: error.message });
