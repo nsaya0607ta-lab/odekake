@@ -51,8 +51,8 @@ export function BatSheet({ save, pictures, onPick, onClose }: { save: SaveData; 
                     <>
                       <small>{b.lead}</small>
                       <span className={styles.meters}>
-                        <Meter label="飛ぶ" value={grade(b.power, 0.965, 1.05)} />
-                        <Meter label="しん" value={grade(b.meet, 0.86, 1.22)} />
+                        <Meter label="飛ぶ" value={grade(b.power, 0.965, 1.075)} />
+                        <Meter label="しん" value={grade(b.meet, 0.88, 1.18)} />
                         <Meter label="タイミング" value={grade(b.timing, 0.86, 1.16)} />
                       </span>
                     </>
@@ -66,7 +66,7 @@ export function BatSheet({ save, pictures, onPick, onClose }: { save: SaveData; 
           );
         })}
       </ul>
-      <p className={styles.note}>「しん」の広さは、「じぶんでねらう」のときだけ関係します。</p>
+      <p className={styles.note}>「しん」の広さとバットの太さは、「ねらって打つ」のときに関係します。太いバットほど、球に当たりやすくなります。</p>
     </Sheet>
   );
 }
@@ -175,12 +175,12 @@ export function SettingsSheet({ save, onChange, onSound, onClose }: { save: Save
   return (
     <Sheet title="打ちかた・音" onClose={onClose}>
       <Choice<AimMode>
-        label="ねらい"
+        label="打ちかた"
         value={save.aim}
         onPick={(aim) => onChange({ aim })}
         options={[
-          { id: "auto", name: "おまかせ", lead: "タップのタイミングだけで打つ" },
-          { id: "self", name: "じぶんでねらう", lead: "指をすべらせて場所も合わせる。点は1.5倍" },
+          { id: "self", name: "ねらって打つ", lead: "指でバットの場所を合わせて、はなすと振る" },
+          { id: "auto", name: "かんたん", lead: "タップのタイミングだけ。点は3分の1" },
         ]}
       />
       <Choice<Hand>
@@ -221,13 +221,40 @@ function TimingPicture({ hand }: { hand: Hand }) {
   );
 }
 
+/** ねらいの絵：ストライクゾーンと、バットの形。球は、しんのところに */
+function AimPicture({ hand }: { hand: Hand }) {
+  return (
+    <svg viewBox="0 0 300 150" className={styles.howPicture} role="img" aria-label="ストライクゾーンに指をおくと、バットの形が出る">
+      <rect width="300" height="150" rx="14" fill="#8fce63" />
+      <path d="M0 96h300v40a14 14 0 0 1-14 14H14a14 14 0 0 1-14-14Z" fill="#d6a46c" />
+      <rect x="104" y="14" width="92" height="104" fill="rgba(255,255,255,.22)" stroke="#fff" strokeWidth="3" />
+      <g transform={hand === "right" ? undefined : "translate(300 0) scale(-1 1)"}>
+        <g transform="rotate(5 160 66)">
+          <path d="M22 61.500q-6 0-6 5t6 5l70 1.500q26 7 60 7h42q12-1.500 12-13.500t-12-13.500h-42q-34 0-60 7Z" fill="#e2ab66" fillOpacity=".82" stroke="#fff6c4" strokeWidth="3" />
+        </g>
+      </g>
+      <circle cx="160" cy="59" r="11" fill="#fff" stroke="#17302c" strokeWidth="2" />
+      <path d="M153 51q5 8 0 16M167 51q-5 8 0 16" fill="none" stroke="#e0402f" strokeWidth="2" />
+      <ellipse cx="160" cy="59" rx="33" ry="15" fill="none" stroke="#17302c" strokeWidth="6" />
+      <ellipse cx="160" cy="59" rx="33" ry="15" fill="none" stroke="#ffe14d" strokeWidth="3.500" />
+      <g fill="#ffe3cf" stroke="#17302c" strokeWidth="2.500" strokeLinejoin="round">
+        <path d="M151 152v-52q0-9 9-9t9 9v30q12-1 20 5 5 4 5 17Z" />
+      </g>
+    </svg>
+  );
+}
+
 export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => void }) {
   return (
     <Sheet title="あそびかた" onClose={onClose} wide>
       <ol className={styles.how}>
         <li>
-          <b>球が来たら、タップで振る</b>
-          <p>画面のどこでも大丈夫。1球に1回だけ振れます。</p>
+          <b>指でバットを合わせて、はなすと振る</b>
+          <AimPicture hand={save.hand} />
+          <p>ストライクゾーンに指をおくと、バットが横切る形が出ます。球を見ながら指をすべらせて、来た瞬間にはなします。</p>
+          <p>
+            見えている形に球が重なれば当たり。<b>黄色い輪のまんなか</b>で打つと、いちばん飛びます。球の上をたたくとゴロ、下をたたきすぎると高いフライです。
+          </p>
         </li>
         <li>
           <b>タイミングで、飛ぶ向きが変わる</b>
@@ -260,11 +287,11 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
           </dl>
         </li>
         <li>
-          <b>「じぶんでねらう」にすると、点が1.5倍</b>
-          <p>指をおいてすべらせると、だ円のカーソルが動きます。赤い輪（しん）を球に合わせて、指をはなすと振ります。球が近いときは、もう1本の指でタップしても振れます。設定のボタンから切りかえられます。</p>
+          <b>むずかしいときは「かんたん」</b>
+          <p>右上の設定から切りかえられます。バットの場所はおまかせで、球が来たらタップするだけ。点は3分の1になります。</p>
         </li>
       </ol>
-      <p className={styles.note}>パソコンでは、クリックかスペースキーで振ります。ねらいはマウスか矢印キーです。</p>
+      <p className={styles.note}>パソコンでは、マウスでねらって、ボタンをはなすと振ります。矢印キーとスペースキーでも打てます。</p>
     </Sheet>
   );
 }

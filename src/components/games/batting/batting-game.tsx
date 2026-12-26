@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { batOf } from "@/lib/games/batting/bats";
 import { CAGES, cageOf, cagePitches, dailyOf, DERBY_MEDALS, derbyPitch, derbyWindow, type Cage, type CageId, type ThemeId } from "@/lib/games/batting/cages";
-import { DERBY_OUTS, GAME_BALLS, targetOf } from "@/lib/games/batting/config";
-import { dailyStreak, derbyMedal, emptySave, medalOf, parseSave, recordGame, saveKey, STAMPS, stringifySave, type GameMode, type SaveData } from "@/lib/games/batting/progress";
+import { DERBY_OUTS, DERBY_OUTS_EASY, GAME_BALLS, targetOf } from "@/lib/games/batting/config";
+import { dailyStreak, derbyMedal, emptySave, medalOf, oldSaveKey, parseSave, recordGame, saveKey, STAMPS, stringifySave, type GameMode, type SaveData } from "@/lib/games/batting/progress";
 import { formatPoints } from "@/lib/games/batting/score";
 import type { BallResult, BatId } from "@/lib/games/batting/types";
 import { lockPageScroll } from "@/lib/scroll-lock";
@@ -41,7 +41,7 @@ const themeOf = (mode: GameMode, cage: Cage, today: string): ThemeId => (mode ==
 const plateOf = (mode: GameMode, cage: Cage): string => (mode === "derby" ? "ダービー" : cage.unit === "km/h" ? `${cage.label}km/h` : cage.label);
 
 function firstHud(plan: Plan, windText: string): HudState {
-  return { title: plan.title, mode: plan.mode, count: plan.count, outs: plan.outs, aim: plan.aim, index: 0, pitch: null, released: false, balls: [], word: null, call: null, shout: null, slip: null, flying: false, windText };
+  return { title: plan.title, mode: plan.mode, count: plan.count, outs: plan.outs, aim: plan.aim, index: 0, pitch: null, released: false, balls: [], word: null, call: null, shout: null, slip: null, flying: false, holding: false, windText };
 }
 
 export function BattingGame({ userId, today, dogs }: { userId: string; today: string; dogs: DogPictures }) {
@@ -89,7 +89,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
   useEffect(() => {
     let first = emptySave();
     try {
-      first = parseSave(window.localStorage.getItem(saveKey(userId)));
+      first = parseSave(window.localStorage.getItem(saveKey(userId)) ?? window.localStorage.getItem(oldSaveKey(userId)));
     } catch {
       // 読めないときは、はじめから
     }
@@ -115,7 +115,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
           font,
           audio: sound,
           calm: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-          events: { onIntro: call("onIntro"), onReady: call("onReady"), onRelease: call("onRelease"), onSwing: call("onSwing"), onHit: call("onHit"), onDistance: call("onDistance"), onOver: call("onOver"), onTarget: call("onTarget"), onResult: call("onResult"), onClear: call("onClear"), onDone: call("onDone"), onLost: call("onLost") },
+          events: { onIntro: call("onIntro"), onReady: call("onReady"), onRelease: call("onRelease"), onSwing: call("onSwing"), onHold: call("onHold"), onHit: call("onHit"), onDistance: call("onDistance"), onOver: call("onOver"), onTarget: call("onTarget"), onResult: call("onResult"), onClear: call("onClear"), onDone: call("onDone"), onLost: call("onLost") },
         });
         engine.current = made;
         const firstCage = cageOf(first.cage);
@@ -174,13 +174,13 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     const seed = Math.floor(Math.random() * 2 ** 32);
     const common = { aim: s.aim, hand: s.hand, bat: batOf(s.bat) };
     if (mode === "derby") {
-      begin({ cage: s.cage, windText: "", theme: "matsuri", plan: { ...common, mode, title: "ホームランダービー", plate: "ダービー", count: null, outs: DERBY_OUTS, pitchOf: (i, h) => derbyPitch(seed, i, h), windowOf: derbyWindow, wind: { x: 0, z: 0 }, ring: false, mark: true } });
+      begin({ cage: s.cage, windText: "", theme: "matsuri", plan: { ...common, mode, title: "ホームランダービー", plate: "ダービー", count: null, outs: s.aim === "auto" ? DERBY_OUTS_EASY : DERBY_OUTS, pitchOf: (i, h) => derbyPitch(seed, i, h), windowOf: derbyWindow, wind: { x: 0, z: 0 }, ring: false } });
       return;
     }
     const daily = mode === "daily" ? dailyOf(today, GAME_BALLS) : null;
     const c = daily?.cage ?? cageOf(s.cage);
     const pitches = daily?.pitches ?? cagePitches(c, seed, GAME_BALLS);
-    begin({ cage: c.id, windText: daily?.windText ?? "", theme: c.theme, plan: { ...common, mode, title: daily ? "きょうの20球" : c.name, plate: plateOf(mode, c), count: GAME_BALLS, outs: 0, pitchOf: (i) => pitches[i]!, windowOf: () => c.window, wind: daily?.wind ?? { x: 0, z: 0 }, ring: c.level === 1, mark: c.level <= 2 } });
+    begin({ cage: c.id, windText: daily?.windText ?? "", theme: c.theme, plan: { ...common, mode, title: daily ? "きょうの20球" : c.name, plate: plateOf(mode, c), count: GAME_BALLS, outs: 0, pitchOf: (i) => pitches[i]!, windowOf: () => c.window, wind: daily?.wind ?? { x: 0, z: 0 }, ring: c.level === 1 } });
   }, [begin, mode, today]);
 
   const toLobby = useCallback(() => {
@@ -232,6 +232,8 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
       onIntro: () => change({ shout: { id: id(), text: "プレイボール！" } }),
       onReady: (index, pitch) => change({ index, pitch, released: false }),
       onRelease: () => change({ released: true, shout: null }),
+      // はじめての人への案内だけに使う
+      onHold: (on) => !saveRef.current.seen && change({ holding: on }),
       onHit: (contact, slip) => {
         if (distance.current) distance.current.textContent = "0";
         const bat = planRef.current?.plan.bat;
@@ -298,7 +300,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
         <div
           className={styles.surface}
           role="application"
-          aria-label="打席。タップかスペースキーで振ります"
+          aria-label="打席。指をおいてバットを合わせ、はなすと振ります。矢印キーとスペースキーでも打てます"
           tabIndex={-1}
           onPointerDown={(e) => {
             if (e.button > 0) return;
@@ -433,7 +435,7 @@ function Lobby({ save, mode, today, ready, pictures, onMode, onCage, onSheet, on
           {MODES.map((m) => (
             <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => onMode(m.id)}>
               {m.name}
-              {m.id === "daily" && save.daily[today] === undefined ? <i aria-label="まだ遊んでいません" /> : null}
+              {m.id === "daily" && !save.daily[today] ? <i aria-label="まだ遊んでいません" /> : null}
             </button>
           ))}
         </div>
@@ -443,7 +445,7 @@ function Lobby({ save, mode, today, ready, pictures, onMode, onCage, onSheet, on
             {CAGES.map((c) => {
               const rec = save.cages[c.id];
               return (
-                <button key={c.id} type="button" className={styles.cageCard} aria-pressed={save.cage === c.id} aria-label={`${c.name} ${c.label}${c.unit} むずかしさ${c.level}${rec ? ` ベスト${formatPoints(rec.score)}点` : ""}`} onClick={() => onCage(c.id)} style={{ "--sky": SKY[c.theme] } as CSSProperties}>
+                <button key={c.id} type="button" className={styles.cageCard} aria-pressed={save.cage === c.id} aria-label={`${c.name} ${c.label}${c.unit} むずかしさ${c.level}${rec?.score ? ` ベスト${formatPoints(rec.score)}点` : ""}`} onClick={() => onCage(c.id)} style={{ "--sky": SKY[c.theme] } as CSSProperties}>
                   <span className={styles.cageSpeed} data-text={c.unit !== "km/h" || undefined}>
                     <b>{c.label}</b>
                     <small>{c.unit}</small>
@@ -456,7 +458,7 @@ function Lobby({ save, mode, today, ready, pictures, onMode, onCage, onSheet, on
                   </span>
                   <span className={styles.cageBest}>
                     <MedalRow level={rec ? medalOf(c.id, rec.score) : 0} size={17} />
-                    <b>{rec ? formatPoints(rec.score) : "--"}</b>
+                    <b>{rec?.score ? formatPoints(rec.score) : "--"}</b>
                   </span>
                 </button>
               );
@@ -465,7 +467,7 @@ function Lobby({ save, mode, today, ready, pictures, onMode, onCage, onSheet, on
         ) : mode === "derby" ? (
           <div className={styles.modeCard} style={{ "--sky": SKY.matsuri } as CSSProperties}>
             <p>
-              ホームランじゃない球が<b>{DERBY_OUTS}球</b>になるまで、打ちまくり。打つほど、球が速くなります。
+              ホームランじゃない球が<b>{save.aim === "auto" ? DERBY_OUTS_EASY : DERBY_OUTS}球</b>になるまで、打ちまくり。打つほど、球が速くなります。
             </p>
             <dl>
               <div><dt>ベスト</dt><dd>{save.derby ? save.derby.homers : "--"}<small>本</small></dd></div>
@@ -479,7 +481,7 @@ function Lobby({ save, mode, today, ready, pictures, onMode, onCage, onSheet, on
               <b>{month}月{day}日</b>は「{daily.cage.name}」。だれが遊んでも、同じ20球・同じ風です。
             </p>
             <dl>
-              <div><dt>きょうの点</dt><dd>{save.daily[today] === undefined ? "--" : formatPoints(save.daily[today]!)}</dd></div>
+              <div><dt>きょうの点</dt><dd>{save.daily[today] ? formatPoints(save.daily[today]!) : "--"}</dd></div>
               <div><dt>風</dt><dd className={styles.small}>{daily.windText}</dd></div>
               <div><dt>つづけて</dt><dd>{streak}<small>日</small></dd></div>
             </dl>
@@ -516,7 +518,7 @@ function Lobby({ save, mode, today, ready, pictures, onMode, onCage, onSheet, on
 
         <button type="button" className={`${styles.mainButton} ${styles.startButton}`} onClick={onStart} disabled={!ready}>
           {ready ? "打席に入る" : "じゅんび中…"}
-          {ready ? <small>{save.aim === "self" ? "じぶんでねらう ×1.5" : "タイミングだけ"}・{save.hand === "right" ? "右打ち" : "左打ち"}</small> : null}
+          {ready ? <small>{save.aim === "self" ? "ねらって打つ" : "かんたん（点は3分の1）"}・{save.hand === "right" ? "右打ち" : "左打ち"}</small> : null}
         </button>
       </section>
     </main>

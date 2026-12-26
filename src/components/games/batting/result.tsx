@@ -47,12 +47,12 @@ export function adviceOf(balls: readonly BallResult[], aim: AimMode, mode: GameM
   const usual = swings.map((b) => b.err!).sort((a, b) => a - b)[swings.length >> 1] ?? 0;
   if (usual < -0.013) return "全体に、すこし早め。球をもうすこし引きつけてみよう。";
   if (usual > 0.013) return "全体に、すこしおそめ。気持ち早く振りはじめてみよう。";
-  if (aim === "self" && misses >= 6) return "タイミングは合っています。赤い輪を、球の高さに合わせてみよう。";
-  if (aim === "self" && balls.filter((b) => b.kind === "ground").length >= 6) return "ゴロが多め。赤い輪に球を入れると、上がりやすくなります。";
+  if (aim === "self" && misses >= 6) return "タイミングは合っています。球のとちゅうを見て、通る高さにバットを出してみよう。";
+  if (aim === "self" && balls.filter((b) => b.kind === "ground").length >= 6) return "ゴロが多め。バットを、球の少し下に合わせると、上がりやすくなります。";
   const homers = countHomers(balls);
   const i = CAGES.findIndex((c) => c.id === cage);
   if (mode === "cage" && homers >= 8 && CAGES[i + 1]) return `絶好調！ つぎは「${CAGES[i + 1]!.name}」に挑戦してみよう。`;
-  if (aim === "auto" && homers >= 10) return "名人の打ちっぷり！「じぶんでねらう」なら、点が1.5倍です。";
+  if (aim === "auto" && homers >= 10) return "名人の打ちっぷり！「ねらって打つ」なら、点が3倍です。";
   if (balls.every((b) => b.hits.length === 0)) return "いいタイミング！ 引っぱって太鼓、流して鐘もねらってみよう。";
   return "いいタイミングです。この調子！";
 }

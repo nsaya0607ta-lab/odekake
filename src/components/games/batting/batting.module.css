@@ -1046,6 +1046,38 @@
   box-shadow: 0 3px 0 rgba(17, 58, 48, 0.35);
 }
 
+/* はじめての人に：ストライクゾーン（画面の上から69%）に、指をおくところ */
+.touchHere {
+  position: absolute;
+  left: 50%;
+  top: 69%;
+  width: 54px;
+  height: 54px;
+  margin: -27px 0 0 -27px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 0 0 2px rgba(17, 58, 48, 0.35);
+  pointer-events: none;
+  animation: touchHere 1.3s ease-in-out infinite;
+}
+
+@keyframes touchHere {
+  0% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+  35%,
+  70% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.9);
+    opacity: 0;
+  }
+}
+
 .streak {
   margin: 0;
   font-size: 21px;
@@ -1971,6 +2003,14 @@
 }
 
 @media (max-height: 480px) {
+  /* 横長の画面では、案内がストライクゾーンにかぶらないように、左下へ */
+  .tapHint {
+    position: fixed;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    left: max(14px, env(safe-area-inset-left));
+    max-width: 205px;
+  }
+
   .panel {
     padding-top: 26px;
     padding-bottom: max(10px, env(safe-area-inset-bottom));
@@ -2043,6 +2083,10 @@
     animation-duration: 0.01ms !important;
     animation-delay: 0s !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .touchHere {
+    animation: none !important;
   }
 
   /* 音の文字は、動かさずに、しばらく出してから消す */

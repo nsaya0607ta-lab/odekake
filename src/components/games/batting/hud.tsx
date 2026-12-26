@@ -27,6 +27,8 @@ export type HudState = {
   shout: { id: number; text: string } | null;
   slip: { id: number; slip: Slip } | null;
   flying: boolean;
+  /** ストライクゾーンに指をおいている（はじめての人の案内だけに使う） */
+  holding: boolean;
   windText: string;
 };
 
@@ -83,16 +85,15 @@ export function resultTitle(r: BallResult): string {
   return r.kind === "miss" ? "空振り" : "見のがし";
 }
 
-/** ずれのひとこと */
-export function slipText(slip: Slip, aim: AimMode): string {
-  const far = Math.abs(slip.n) > 1;
-  if (slip.why === "early") return far ? "早すぎ！" : "すこし早い";
-  if (slip.why === "late") return far ? "おそすぎ！" : "すこしおそい";
-  if (aim === "self") {
-    if (slip.why === "under") return "球の下を振った";
-    if (slip.why === "over") return "球の上を振った";
-    if (slip.why === "side") return "横がとどかない";
-  }
+/** ずれのひとこと。miss は空振り */
+export function slipText({ n, why }: Slip, miss: boolean): string {
+  const far = Math.abs(n) > 1;
+  if (why === "early") return far ? "早すぎ！" : Math.abs(n) > 0.45 ? "すこし早い" : "";
+  if (why === "late") return far ? "おそすぎ！" : Math.abs(n) > 0.45 ? "すこしおそい" : "";
+  if (why === "under") return miss ? "球の下を振った" : "球の下をたたいた";
+  if (why === "over") return miss ? "球の上を振った" : "球の上をたたいた";
+  if (why === "tip") return miss ? "先がとどかない" : "先っぽに当たった";
+  if (why === "grip") return miss ? "近すぎて、当たらない" : "根もとで、つまった";
   return "";
 }
 
@@ -120,7 +121,8 @@ export function Hud({ s, distance, onPause, newcomer }: { s: HudState; distance:
   const last = s.call?.result;
   const lastRate = s.balls[s.balls.length - 1]?.streak ?? 1;
   const good = !!last && last.points > 0;
-  const tip = slipText(s.call?.slip ?? { n: 0, why: null }, s.aim);
+  const tip = last && !last.just && last.kind !== "homer" ? slipText(s.call!.slip, last.kind === "miss") : "";
+  const guide = newcomer && s.index < 4 && !s.flying && !s.call;
   return (
     <div className={styles.hud}>
       <header className={styles.hudTop}>
@@ -203,7 +205,7 @@ export function Hud({ s, distance, onPause, newcomer }: { s: HudState; distance:
               <small>m</small>
             </p>
           ) : null}
-          {tip && !last.just && (last.kind === "miss" || last.kind === "foul" || Math.abs(s.call!.slip.n) > 0.45) ? <p className={styles.callTip}>{tip}</p> : null}
+          {tip ? <p className={styles.callTip}>{tip}</p> : null}
           {good && s.mode !== "derby" ? <p className={styles.callPoints}>＋{formatPoints(last.points)}</p> : null}
           <ul className={styles.callTags}>
             {last.just ? <li data-tag="just">ジャスト！</li> : null}
@@ -218,9 +220,11 @@ export function Hud({ s, distance, onPause, newcomer }: { s: HudState; distance:
         </div>
       ) : null}
 
+      {guide && s.aim === "self" && !s.holding ? <span className={styles.touchHere} aria-hidden="true" /> : null}
+
       <footer className={styles.hudBottom}>
-        {newcomer && s.index < 3 && !s.flying && !s.call ? (
-          <p className={styles.tapHint}>{s.aim === "self" ? "指をすべらせて赤い輪を球へ。はなすと振ります" : "黄色い輪がまんなかの円に重なったら、タップ！"}</p>
+        {guide ? (
+          <p className={styles.tapHint}>{s.aim === "auto" ? "球がホームベースに来る瞬間に、タップ！" : s.holding ? "球に合わせてすべらせて、はなすと振る！" : "ストライクゾーンに、指をおいてね"}</p>
         ) : lastRate > 1 && !s.call && !s.flying && s.mode !== "derby" ? (
           <p className={styles.streak}>れんぞく ×<Tenth value={lastRate} /></p>
         ) : null}

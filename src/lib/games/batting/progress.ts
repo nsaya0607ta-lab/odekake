@@ -3,6 +3,8 @@
  * =============================================================
  * ・打席ごとのベスト・ホームランダービー・きょうの20球・スタンプ・えらんだバットなど
  * ・こわれた記録は、読むときに捨てる
+ * ・v1（バットの場所をねらわずに打てたころ）の記録からは、スタンプ・バット・通算・遊んだ日を引きつぐ。
+ *   難しさと点の決まりがちがうので、ベストの点は新しくはじめる（v1 の記録は、消さずに残してある）
  */
 import { BATS, type BatSpec } from "./bats";
 import { CAGES, cageOf, DERBY_MEDALS, type CageId } from "./cages";
@@ -13,7 +15,7 @@ export type CageRecord = { score: number; homers: number; far: number; plays: nu
 export type DerbyRecord = { homers: number; far: number; plays: number };
 
 export type SaveData = {
-  v: 1;
+  v: 2;
   cages: Partial<Record<CageId, CageRecord>>;
   derby: DerbyRecord | null;
   /** きょうの20球（日付 → 点。新しい60日ぶん） */
@@ -30,10 +32,11 @@ export type SaveData = {
 };
 
 export function emptySave(): SaveData {
-  return { v: 1, cages: {}, derby: null, daily: {}, stamps: [], bat: "wood", hand: "right", aim: "auto", cage: "c70", total: { swings: 0, fair: 0, homers: 0, catches: 0, far: 0 }, seen: false };
+  return { v: 2, cages: {}, derby: null, daily: {}, stamps: [], bat: "wood", hand: "right", aim: "self", cage: "c70", total: { swings: 0, fair: 0, homers: 0, catches: 0, far: 0 }, seen: false };
 }
 
-export const saveKey = (userId: string): string => `odekake_batting_v1:${userId}`;
+export const saveKey = (userId: string): string => `odekake_batting_v2:${userId}`;
+export const oldSaveKey = (userId: string): string => `odekake_batting_v1:${userId}`;
 
 /* ---------- スタンプ ---------- */
 
@@ -112,13 +115,13 @@ export function recordGame(save: SaveData, game: GameSummary): Report {
     medal = derbyMedal(homers);
     next.derby = { homers: Math.max(homers, old?.homers ?? 0), far: Math.max(far, old?.far ?? 0), plays: (old?.plays ?? 0) + 1 };
   } else if (game.mode === "daily") {
-    before = save.daily[game.date] ?? null;
+    before = save.daily[game.date] || null;
     best = score > (before ?? 0);
     medal = 0;
     next.daily[game.date] = Math.max(score, before ?? 0);
   } else {
     const old = save.cages[game.cage];
-    before = old ? old.score : null;
+    before = old?.score || null;
     best = score > (old?.score ?? 0);
     medal = medalOf(game.cage, score);
     next.cages[game.cage] = { score: Math.max(score, old?.score ?? 0), homers: Math.max(homers, old?.homers ?? 0), far: Math.max(far, old?.far ?? 0), plays: (old?.plays ?? 0) + 1 };
@@ -160,21 +163,23 @@ export function parseSave(text: string | null): SaveData {
   } catch {
     return save;
   }
-  if (!isObject(raw) || raw.v !== 1) return save;
+  if (!isObject(raw) || (raw.v !== 1 && raw.v !== 2)) return save;
+  const old = raw.v === 1;
   if (isObject(raw.cages)) for (const c of CAGES) {
     const r = raw.cages[c.id];
-    if (isObject(r) && num(r.plays, 1e6) >= 1) save.cages[c.id] = { score: num(r.score, 1e7), homers: num(r.homers, 100), far: num(r.far, 250), plays: num(r.plays, 1e6) };
+    if (isObject(r) && num(r.plays, 1e6) >= 1) save.cages[c.id] = { score: old ? 0 : num(r.score, 1e7), homers: old ? 0 : num(r.homers, 100), far: num(r.far, 250), plays: num(r.plays, 1e6) };
   }
-  if (isObject(raw.derby) && num(raw.derby.plays, 1e6) >= 1) save.derby = { homers: num(raw.derby.homers, 9999), far: num(raw.derby.far, 250), plays: num(raw.derby.plays, 1e6) };
-  if (isObject(raw.daily)) for (const [d, v] of Object.entries(raw.daily)) if (DAY.test(d) && typeof v === "number") save.daily[d] = num(v, 1e7);
+  if (!old && isObject(raw.derby) && num(raw.derby.plays, 1e6) >= 1) save.derby = { homers: num(raw.derby.homers, 9999), far: num(raw.derby.far, 250), plays: num(raw.derby.plays, 1e6) };
+  if (isObject(raw.daily)) for (const [d, v] of Object.entries(raw.daily)) if (DAY.test(d) && typeof v === "number") save.daily[d] = old ? 0 : num(v, 1e7);
   if (Array.isArray(raw.stamps)) save.stamps = STAMPS.map((s) => s.id).filter((id) => (raw.stamps as unknown[]).includes(id) && STAMP_IDS.has(id));
   if (isObject(raw.total)) save.total = { swings: num(raw.total.swings, 1e9), fair: num(raw.total.fair, 1e9), homers: num(raw.total.homers, 1e9), catches: num(raw.total.catches, 1e9), far: num(raw.total.far, 250) };
   if (raw.hand === "left") save.hand = "left";
-  if (raw.aim === "self") save.aim = "self";
+  if (!old && raw.aim === "auto") save.aim = "auto";
   if (CAGES.some((c) => c.id === raw.cage)) save.cage = raw.cage as CageId;
   const bat = BATS.find((b) => b.id === raw.bat);
   if (bat && hasBat(save, bat)) save.bat = bat.id;
-  save.seen = raw.seen === true;
+  // 打ちかたが変わったので、v1 で遊んだ人にも、はじめの案内をもう一度出す
+  save.seen = !old && raw.seen === true;
   return save;
 }
 

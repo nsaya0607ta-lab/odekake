@@ -448,7 +448,7 @@ export default async function GamesPage() {
 
             <span className="relative z-10 mt-3 flex items-center gap-3">
               <span className="min-w-0 flex-1 pb-1">
-                <span className="block text-[10px] font-black tracking-[0.08em] text-[#1f6a8f]">球が来たら、タップでカキーン！</span>
+                <span className="block text-[10px] font-black tracking-[0.08em] text-[#1f6a8f]">よく見て合わせて、カキーン！</span>
                 <span className="mt-1 block text-[21px] font-black leading-tight tracking-[-0.03em] [overflow-wrap:anywhere] [word-break:keep-all]">わんこ<wbr />バッティングセンター</span>
                 <span className="mt-1.5 block text-[11px] font-bold leading-relaxed text-ink-soft">太鼓も観覧車も的になる。70km/hから150km/hまで。</span>
               </span>
