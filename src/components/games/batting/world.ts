@@ -8,7 +8,7 @@ import { FENCE_HEIGHT, fenceAt, targetOf, targetPos } from "@/lib/games/batting/
 import type { TargetId } from "@/lib/games/batting/types";
 import { Builder } from "./build";
 import { Crowd, standDepth, standHeight } from "./crowd";
-import { cloudTexture, bannerTexture, canvasTexture, drumTexture, fenceTexture, glowTexture, homerBoardTexture, lanternTexture, machineFaceTexture, netTexture, noiseTexture, plateTexture, ScoreBoard, shadowTexture } from "./textures";
+import { cloudTexture, bannerTexture, canvasTexture, drumTexture, fenceTexture, glowTexture, homerBoardTexture, lanternTexture, machineFaceTexture, netTexture, noiseTexture, Plate, ScoreBoard, shadowTexture } from "./textures";
 import type { Theme } from "./themes";
 
 const FAR = 1400;
@@ -214,7 +214,7 @@ export class World {
   private train = new THREE.Group();
   private smoke: THREE.Sprite[] = [];
   private signalMat: THREE.MeshBasicMaterial;
-  private plate: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  private plate: Plate;
   private lanternRow: THREE.InstancedMesh;
   private cageLantern: THREE.MeshBasicMaterial;
   private hits = new Map<TargetId, Hit>();
@@ -279,7 +279,8 @@ export class World {
     this.addTrain();
     this.addSmoke();
     this.signalMat = new THREE.MeshBasicMaterial({ color: "#ff4b3a" });
-    this.plate = this.addMachine();
+    this.plate = new Plate(font);
+    this.addMachine();
     this.cageLantern = new THREE.MeshBasicMaterial({ map: lanternTexture("打", font) });
     this.addCage();
   }
@@ -986,7 +987,7 @@ export class World {
 
   /* ---------- マシンと、打席 ---------- */
 
-  private addMachine(): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> {
+  private addMachine(): void {
     const b = new Builder();
     // 台車
     b.round(1.66, 0.24, 1.36, 0.08, "#3f4a52", { y: 0.34 });
@@ -1009,7 +1010,7 @@ export class World {
     const body = new THREE.Mesh(b.build(), this.lit);
     const face = new THREE.Mesh(new THREE.PlaneGeometry(0.94, 0.7), new THREE.MeshLambertMaterial({ map: machineFaceTexture(), transparent: true }));
     face.position.set(0, 1.32, 0.495);
-    const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.31), new THREE.MeshBasicMaterial({ map: plateTexture("70", this.font) }));
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.31), new THREE.MeshBasicMaterial({ map: this.plate.texture }));
     plate.position.set(0, 0.7, 0.52);
     const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 10), this.signalMat);
     lamp.position.set(0.46, 2.06, 0.34);
@@ -1027,7 +1028,6 @@ export class World {
     this.machine.position.set(0, 0, -18.4);
     this.machine.scale.setScalar(1.3);
     this.scene.add(this.machine, this.blob(0, -18.4, 4.3, 3.6, 0.75));
-    return plate;
   }
 
   /** まるい影 */
@@ -1103,9 +1103,7 @@ export class World {
 
   /** マシンの前の札 */
   setPlate(text: string): void {
-    this.plate.material.map?.dispose();
-    this.plate.material.map = plateTexture(text, this.font);
-    this.plate.material.needsUpdate = true;
+    this.plate.write(text);
   }
 
   setSignal(color: "red" | "yellow" | "green"): void {

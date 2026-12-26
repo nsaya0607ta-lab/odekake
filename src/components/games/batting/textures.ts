@@ -421,9 +421,18 @@ export function machineFaceTexture(): THREE.CanvasTexture {
   });
 }
 
-/** 数字の札（球速） */
-export function plateTexture(text: string, font: string): THREE.CanvasTexture {
-  return canvasTexture(256, 128, (c, w, h) => {
+/** 数字の札（球速）。何度も書きかえられる */
+export class Plate {
+  readonly texture = canvasTexture(256, 128, () => undefined);
+  private text = "";
+  constructor(private font: string) {}
+
+  write(text: string): void {
+    if (this.text === text) return;
+    this.text = text;
+    const { font } = this;
+    const { width: w, height: h } = this.texture.image as HTMLCanvasElement;
+    const c = (this.texture.image as HTMLCanvasElement).getContext("2d")!;
     c.fillStyle = "#1e2430";
     c.fillRect(0, 0, w, h);
     c.strokeStyle = "#ffd257";
@@ -438,7 +447,8 @@ export function plateTexture(text: string, font: string): THREE.CanvasTexture {
     if (tw > w - 40) size = (size * (w - 40)) / tw;
     c.font = `900 ${size}px ${font}`;
     c.fillText(text, w / 2, h / 2 + 4);
-  });
+    this.texture.needsUpdate = true;
+  }
 }
 
 /* ---------- スコアボード ---------- */

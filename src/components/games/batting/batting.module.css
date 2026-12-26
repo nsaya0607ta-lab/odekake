@@ -746,6 +746,19 @@
   color: #4c2c00;
 }
 
+/* 速さがひみつの打席：投げた瞬間に、ぱっと出る */
+.speedChip[data-open] {
+  transform-origin: 100% 0;
+  animation: speedOpen 0.3s ease-out;
+}
+
+@keyframes speedOpen {
+  from {
+    transform: scale(1.35);
+    filter: brightness(1.7);
+  }
+}
+
 .speedChip b {
   font-size: 21px;
   font-weight: 400;

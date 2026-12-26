@@ -23,6 +23,8 @@ export type HudState = {
   index: number;
   pitch: Pitch | null;
   released: boolean;
+  /** 速さを、投げるまでかくす */
+  secret: boolean;
   balls: readonly BallResult[];
   /** 打った瞬間の音の文字 */
   word: { id: number; text: string; power: number } | null;
@@ -70,14 +72,14 @@ export function useCount(value: number, ms = 550): number {
 /** 当たりの文字。バットの音と、当たりのよさで決まる */
 export function hitWord(bat: BatSpec, quality: number, just: boolean): string {
   const words: Record<BatSpec["sound"], [string, string, string]> = {
-    wood: ["ボコッ", "カッ！", "カコーン！！"],
-    metal: ["キンッ", "キィン！", "カキーン！！"],
+    wood: ["ボコッ", "カキン！", "カキーン！！"],
+    metal: ["ギンッ", "カキィン！", "カキィーン！！"],
     bread: ["ポフッ", "ポコッ！", "パコーン！！"],
     daikon: ["ボクッ", "ドスッ！", "ズドーン！！"],
     bone: ["コツッ", "カンッ！", "カコーン！！"],
     negi: ["ペシッ", "パシッ！", "スパーン！！"],
-    iron: ["ゴッ", "ゴンッ！", "ドゴォーン！！"],
-    gold: ["キンッ", "キラーン！", "カッキーン！！"],
+    iron: ["ゴッ", "ガキン！", "ガキィーン！！"],
+    gold: ["ギンッ", "キラーン！", "カッキーン！！"],
   };
   return words[bat.sound][just ? 2 : quality > 0.62 ? 1 : 0];
 }
@@ -224,11 +226,11 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
           )}
           {s.goals ? <Goal goals={s.goals} value={s.mode === "derby" ? homers : total} /> : null}
         </div>
-        <div className={styles.speedChip} data-on={s.pitch ? true : undefined} data-gold={s.pitch?.gold || undefined}>
+        <div key={s.secret ? `${s.index}${s.released}` : "speed"} className={styles.speedChip} data-open={(s.secret && s.released) || undefined} data-on={s.pitch ? true : undefined} data-gold={s.pitch?.gold || undefined}>
           {s.pitch ? (
             <>
               <b>
-                {s.pitch.speed}
+                {s.secret && !s.released ? "？？" : s.pitch.speed}
                 <small>km/h</small>
               </b>
               <span>{s.pitch.gold ? "金のボール 2倍" : s.released ? PITCH_KINDS[s.pitch.kind].name : "\u00a0"}</span>

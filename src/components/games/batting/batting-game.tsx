@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { batOf } from "@/lib/games/batting/bats";
-import { CAGES, cageOf, cagePitches, dailyOf, DERBY_MEDALS, derbyPitch, derbyWindow, type Cage, type CageId, type ThemeId } from "@/lib/games/batting/cages";
+import { CAGES, cageOf, cagePitches, dailyOf, DERBY_MEDALS, derbyPitch, derbyWindow, windowOf, type Cage, type CageId, type ThemeId } from "@/lib/games/batting/cages";
 import { DERBY_OUTS, DERBY_OUTS_EASY, GAME_BALLS, targetOf } from "@/lib/games/batting/config";
 import { countHomers, dailyStreak, emptySave, oldSaveKey, parseSave, recordGame, saveKey, shownMedal, STAMPS, stringifySave, sumPoints, type GameMode, type Medal, type SaveData } from "@/lib/games/batting/progress";
 import { formatPoints } from "@/lib/games/batting/score";
@@ -30,6 +30,7 @@ const SKY: Record<ThemeId, string> = {
   matsuri: "linear-gradient(#131b52, #44398a 58%, #a35f9e)",
   yuki: "linear-gradient(#34457f, #8593c6 58%, #eedbe4)",
   hoshi: "linear-gradient(#060c2c, #15306b 60%, #2f7a92)",
+  momiji: "linear-gradient(#2a7bcf, #9ed0ee 46%, #f3a13c 72%, #cf4a2b)",
 };
 
 const MODES: { id: GameMode; name: string }[] = [
@@ -45,7 +46,7 @@ const plateOf = (mode: GameMode, cage: Cage): string => (mode === "derby" ? "ダ
 const goalsOf = (mode: GameMode, cage: CageId): readonly number[] | null => (mode === "derby" ? DERBY_MEDALS : mode === "cage" ? cageOf(cage).medals : null);
 
 function firstHud(plan: Plan, cage: CageId, windText: string): HudState {
-  return { goals: goalsOf(plan.mode, cage), title: plan.title, mode: plan.mode, count: plan.count, outs: plan.outs, aim: plan.aim, hand: plan.hand, swing: plan.swing, index: 0, pitch: null, released: false, balls: [], word: null, call: null, shout: null, slip: null, flying: false, holding: false, swung: false, windText };
+  return { goals: goalsOf(plan.mode, cage), title: plan.title, mode: plan.mode, count: plan.count, outs: plan.outs, aim: plan.aim, hand: plan.hand, swing: plan.swing, index: 0, pitch: null, released: false, secret: plan.secret, balls: [], word: null, call: null, shout: null, slip: null, flying: false, holding: false, swung: false, windText };
 }
 
 export function BattingGame({ userId, today, dogs }: { userId: string; today: string; dogs: DogPictures }) {
@@ -186,13 +187,13 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     const seed = Math.floor(Math.random() * 2 ** 32);
     const common = { aim: s.aim, hand: s.hand, bat: batOf(s.bat), swing: s.swing };
     if (mode === "derby") {
-      begin({ cage: s.cage, windText: "", theme: "matsuri", plan: { ...common, mode, title: "ホームランダービー", plate: "ダービー", count: null, outs: s.aim === "auto" ? DERBY_OUTS_EASY : DERBY_OUTS, pitchOf: (i, h) => derbyPitch(seed, i, h), windowOf: derbyWindow, wind: { x: 0, z: 0 }, ring: false } });
+      begin({ cage: s.cage, windText: "", theme: "matsuri", plan: { ...common, mode, title: "ホームランダービー", plate: "ダービー", count: null, outs: s.aim === "auto" ? DERBY_OUTS_EASY : DERBY_OUTS, pitchOf: (i, h) => derbyPitch(seed, i, h), windowOf: derbyWindow, wind: { x: 0, z: 0 }, ring: false, secret: false } });
       return;
     }
     const daily = mode === "daily" ? dailyOf(today, GAME_BALLS) : null;
     const c = daily?.cage ?? cageOf(s.cage);
     const pitches = daily?.pitches ?? cagePitches(c, seed, GAME_BALLS);
-    begin({ cage: c.id, windText: daily?.windText ?? "", theme: c.theme, plan: { ...common, mode, title: daily ? "きょうの20球" : c.name, plate: plateOf(mode, c), count: GAME_BALLS, outs: 0, pitchOf: (i) => pitches[i]!, windowOf: () => c.window, wind: daily?.wind ?? { x: 0, z: 0 }, ring: c.level === 1 } });
+    begin({ cage: c.id, windText: daily?.windText ?? "", theme: c.theme, plan: { ...common, mode, title: daily ? "きょうの20球" : c.name, plate: plateOf(mode, c), count: GAME_BALLS, outs: 0, pitchOf: (i) => pitches[i]!, windowOf: (_, pitch) => windowOf(c, pitch), wind: daily?.wind ?? { x: 0, z: 0 }, ring: c.level === 1, secret: !!c.secret } });
   }, [begin, mode, today]);
 
   /** 振りかたを変える（つぎに遊ぶときも、同じ振りかたから） */

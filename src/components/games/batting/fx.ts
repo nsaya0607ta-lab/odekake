@@ -87,14 +87,14 @@ class Dots {
   }
 }
 
-/* ---------- 雪・花びら・ほたる（カメラのまわりだけに、くり返し出す） ---------- */
+/* ---------- 雪・花びら（もみじの葉）・ほたる（カメラのまわりだけに、くり返し出す） ---------- */
 
 const AIR_VERT = /* glsl */ `
 attribute vec4 aSeed;
 uniform vec3 uCam;
 uniform vec3 uBox;
-uniform float uTime, uScale, uKind;
-varying float vFade, vSpin;
+uniform float uTime, uScale, uKind, uLeaf;
+varying float vFade, vSpin, vTint;
 void main() {
   vec3 fall = uKind < 0.5 ? vec3(0.55, -0.85, 0.25) : uKind < 1.5 ? vec3(0.2, -1.25, 0.1) : vec3(0.05, 0.03, 0.04);
   vec3 p = aSeed.xyz * uBox + fall * uTime * (0.7 + aSeed.w * 0.7);
@@ -104,15 +104,16 @@ void main() {
   if (uKind > 1.5) p.y = 0.4 + aSeed.y * 3.4 + sin(uTime * 0.7 + aSeed.x * 50.0) * 0.5;
   vec4 v = viewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * v;
-  float size = uKind < 0.5 ? 0.1 : uKind < 1.5 ? 0.085 : 0.2;
+  float size = uKind < 0.5 ? mix(0.1, 0.21, uLeaf) : uKind < 1.5 ? 0.085 : 0.2;
   gl_PointSize = clamp(size * (0.7 + aSeed.w * 0.6) * uScale / -v.z, 0.0, 60.0);
   vFade = smoothstep(0.7, 2.0, -v.z) * smoothstep(uBox.z * 0.5, uBox.z * 0.3, length(v.xyz)) * step(0.0, p.y);
   if (uKind > 1.5) vFade *= 0.35 + 0.65 * pow(0.5 + 0.5 * sin(uTime * (1.1 + aSeed.w) + aSeed.z * 60.0), 2.0);
-  vSpin = uTime * (1.4 + aSeed.w * 2.0) + aSeed.x * 40.0;
+  vSpin = uTime * (1.4 + aSeed.w * 2.0) * (1.0 - 0.35 * uLeaf) + aSeed.x * 40.0;
+  vTint = fract(aSeed.z * 17.0);
 }`;
 const AIR_FRAG = /* glsl */ `
-uniform float uKind, uAmount;
-varying float vFade, vSpin;
+uniform float uKind, uAmount, uLeaf;
+varying float vFade, vSpin, vTint;
 void main() {
   vec2 p = gl_PointCoord - 0.5;
   float a;
@@ -121,8 +122,20 @@ void main() {
     float s = sin(vSpin), k = cos(vSpin);
     p = mat2(k, -s, s, k) * p;
     p.x /= 0.4 + 0.6 * abs(cos(vSpin * 0.8));
-    a = smoothstep(0.42, 0.36, length(p * vec2(1.0, 1.75)));
-    c = mix(vec3(1.0, 0.62, 0.74), vec3(1.0, 0.86, 0.9), p.x + 0.5);
+    if (uLeaf < 0.5) {
+      a = smoothstep(0.42, 0.36, length(p * vec2(1.0, 1.75)));
+      c = mix(vec3(1.0, 0.62, 0.74), vec3(1.0, 0.86, 0.9), p.x + 0.5);
+    } else {
+      // もみじ：とがった先が7つ（まんなかが長く、柄のほうほど短い）と、細い柄
+      float r = length(p);
+      float t = atan(p.x, -p.y);
+      float tip = 1.0 - abs(sin(t * 3.6));
+      float edge = min(0.2, 0.5 - 0.055 * t * t) + max(0.3 - 0.055 * t * t, 0.0) * tip;
+      float stem = smoothstep(0.03, 0.012, abs(p.x)) * step(0.0, p.y) * step(p.y, 0.46);
+      a = max(smoothstep(edge, edge - 0.05, r), stem);
+      vec3 red = mix(vec3(0.62, 0.035, 0.02), vec3(0.93, 0.2, 0.025), smoothstep(0.1, 0.6, vTint));
+      c = mix(red, vec3(1.0, 0.52, 0.06), smoothstep(0.62, 0.95, vTint)) * (0.86 + 0.5 * r);
+    }
   } else if (uKind < 1.5) {
     a = smoothstep(0.5, 0.15, length(p)) * 0.92;
     c = vec3(1.0);
@@ -141,12 +154,13 @@ class Air {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
     g.setAttribute("aSeed", new THREE.BufferAttribute(Float32Array.from({ length: count * 4 }, Math.random), 4));
-    this.points = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uScale: { value: 800 }, uCam: { value: new THREE.Vector3() }, uBox: { value: kind === 2 ? new THREE.Vector3(44, 8, 44) : new THREE.Vector3(26, 14, 34) }, uKind: { value: kind }, uAmount: { value: 0 } }, vertexShader: AIR_VERT, fragmentShader: AIR_FRAG, transparent: true, depthWrite: false, blending: kind === 2 ? THREE.AdditiveBlending : THREE.NormalBlending }));
+    this.points = new THREE.Points(g, new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uScale: { value: 800 }, uCam: { value: new THREE.Vector3() }, uBox: { value: kind === 2 ? new THREE.Vector3(44, 8, 44) : new THREE.Vector3(26, 14, 34) }, uKind: { value: kind }, uAmount: { value: 0 }, uLeaf: { value: 0 } }, vertexShader: AIR_VERT, fragmentShader: AIR_FRAG, transparent: true, depthWrite: false, blending: kind === 2 ? THREE.AdditiveBlending : THREE.NormalBlending }));
     this.points.frustumCulled = false;
     this.points.renderOrder = 5;
   }
-  update(time: number, scale: number, cam: THREE.Vector3, amount: number): void {
+  update(time: number, scale: number, cam: THREE.Vector3, amount: number, leaf = 0): void {
     const u = this.points.material.uniforms;
+    u.uLeaf!.value = leaf > 0.5 ? 1 : 0;
     this.points.visible = amount > 0.02;
     u.uTime!.value = time;
     u.uScale!.value = scale;
@@ -319,7 +333,7 @@ export class Effects {
     this.later = [];
   }
 
-  update(time: number, scale: number, cam: THREE.Vector3, air: { petals: number; snow: number; firefly: number }): void {
+  update(time: number, scale: number, cam: THREE.Vector3, air: { petals: number; leaf: number; snow: number; firefly: number }): void {
     this.time = time;
     for (let i = this.later.length - 1; i >= 0; i -= 1) {
       const l = this.later[i]!;
@@ -329,7 +343,7 @@ export class Effects {
     }
     this.light.update(time, scale);
     this.paper.update(time, scale);
-    this.petals.update(time, scale, cam, air.petals);
+    this.petals.update(time, scale, cam, air.petals, air.leaf);
     this.snow.update(time, scale, cam, air.snow);
     this.fireflies.update(time, scale, cam, air.firefly);
     const k = (time - this.starAt) / 0.2;

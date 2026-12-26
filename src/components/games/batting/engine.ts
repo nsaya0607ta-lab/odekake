@@ -35,7 +35,7 @@ export type Plan = {
   count: number | null;
   outs: number;
   pitchOf: (i: number, homers: number) => Pitch;
-  windowOf: (homers: number) => number;
+  windowOf: (homers: number, pitch: Pitch) => number;
   wind: { x: number; z: number };
   aim: AimMode;
   hand: Hand;
@@ -44,6 +44,8 @@ export type Plan = {
   swing: SwingId;
   /** タイミングの輪を出すか（「かんたん」のときだけ） */
   ring: boolean;
+  /** 速さを、球がマシンをはなれるまでかくす（マシンの札は、数字がくるくる回る） */
+  secret: boolean;
 };
 
 /** ずれの説明（ひとこと用）。n はタイミングのずれ、best はこのコースでいちばん飛ぶタイミング（どちらもファウルまでの何倍か）。under・over は、バットが球の下・上を通った（level は、まんなかに近くて、上がりきらない）。tip・grip は、先っぽ・根もと */
@@ -86,6 +88,9 @@ type Phase = "lobby" | "intro" | "ready" | "windup" | "pitch" | "freeze" | "foll
 /** 画面に出てから目に入るまでと、指がふれてから届くまでの、端末のおくれ（秒） */
 const LAG = 0.025;
 const WINDUP = 1.25;
+/** 速さがひみつの打席で、投げるまで出しておく札と、数字が1秒に回る数 */
+const SECRET = "？？？";
+const ROLL_HZ = 14;
 const ARM_THROW = 0.42;
 const ARM_REST = ARM_THROW - 3.78;
 const PIVOT = { x: -0.936, y: 1.625, z: -18.27, r: 1.378 };
@@ -246,7 +251,7 @@ export class BattingEngine {
 
   async load(theme: ThemeId): Promise<void> {
     const { font, dogs } = this.opts;
-    const words = "ホームラン福祭大当たり必勝焼き広角打法速球変化夏まつり0123456789kmhスコア残飛距離打席";
+    const words = "ホームラン福祭大当たり必勝焼き広角打法速球変化夏まつりもみじランダム？0123456789kmhスコア残飛距離打席";
     await Promise.all([
       Promise.race([document.fonts.load(`700 40px ${font}`, words).catch(() => []), new Promise((ok) => window.setTimeout(ok, 2500))]),
       ...DOG_POSES.map(async (pose) => {
@@ -594,7 +599,7 @@ export class BattingEngine {
     this.contactAt = this.pitchClock(stamp) + SWING_LEAD;
     const err = this.contactAt - pitchTime(pitch);
     this.err = err;
-    const window = plan.windowOf(this.homers);
+    const window = plan.windowOf(this.homers, pitch);
     const contact = meet({ pitch, err, mode: plan.aim, aim: this.aim, hand: plan.hand, bat: plan.bat, swing: this.style, window });
     const n = err / fairWindow(window, plan.bat, this.style);
     const best = bestTiming(pitch, plan.hand);
@@ -706,6 +711,7 @@ export class BattingEngine {
     this.placeDog(DOG_HOME.x, DOG_HOME.z);
     this.setPose("stand");
     this.setSignal("red");
+    if (this.plan!.secret) this.world.setPlate(SECRET);
     this.drawBoard("");
   }
 
@@ -739,6 +745,7 @@ export class BattingEngine {
       this.pt += dt;
       this.setSignal(this.pt < -0.7 ? "red" : this.pt < -0.28 ? "yellow" : "green");
       this.setPose(this.pt > -0.55 ? "bark" : "stand");
+      if (this.plan!.secret) this.rollPlate(this.pt - dt);
       if (this.pt >= 0) {
         const p = this.pitch!;
         this.go("pitch");
@@ -779,6 +786,12 @@ export class BattingEngine {
       if (this.flight) this.ft += dt * 0.9;
       if (since >= this.hold || (this.rush && since > 0.18)) this.nextBall();
     }
+  }
+
+  /** 速さがひみつの打席：マシンの札の数字が、くるくる回って、投げた瞬間に、ほんとうの速さで止まる */
+  private rollPlate(before: number): void {
+    if (this.pt >= 0) this.world.setPlate(`${this.pitch!.speed}km/h`);
+    else if (!this.opts.calm && this.pt > -0.9 && Math.floor(this.pt * ROLL_HZ) !== Math.floor(before * ROLL_HZ)) this.world.setPlate(String(60 + Math.floor(Math.random() * 96)));
   }
 
   private beginHit(): void {
@@ -1156,7 +1169,7 @@ export class BattingEngine {
       score: p?.mode === "derby" ? `${this.homers}本` : total.toLocaleString("ja-JP"),
       ball: !p ? "--" : p.count === null ? `${Math.max(0, p.outs - this.outs)}` : `${Math.max(0, p.count - this.index)}`,
       far: far ? `${Math.round(far)}m` : "--",
-      speed: this.pitch ? String(this.pitch.speed) : "--",
+      speed: !this.pitch ? "--" : p?.secret && this.pt < 0 ? "？" : String(this.pitch.speed),
       message,
       dog: this.dogFace,
     });
@@ -1569,7 +1582,7 @@ export class BattingEngine {
     this.world.cage.visible = !this.replay && !this.away && this.phase !== "lobby" && this.camPos.z > 1;
     this.world.update(this.now, sim, this.camPos);
     const px = (this.size.h * this.ratio) / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
-    this.fx.update(this.fxNow, px, this.camera.position, { petals: this.theme.petals, snow: this.theme.snow, firefly: this.theme.firefly });
+    this.fx.update(this.fxNow, px, this.camera.position, { petals: this.theme.petals, leaf: this.theme.leaf, snow: this.theme.snow, firefly: this.theme.firefly });
     this.renderer.render(this.world.scene, this.camera);
   };
 

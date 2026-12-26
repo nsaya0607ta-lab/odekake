@@ -66,7 +66,7 @@ export const STAMPS: readonly Stamp[] = [
   { id: "f-all", group: "feat", name: "ぜんぶ前へ", lead: "20球ぜんぶ、フェアに打つ" },
   { id: "f-catch", group: "feat", name: "名コンビ", lead: "フレブルが合わせて10回キャッチ" },
   { id: "f-100", group: "feat", name: "100本", lead: "ホームランを合わせて100本" },
-  { id: "f-cages", group: "feat", name: "ぜんぶの打席", lead: "6つの打席で、1ゲームずつ" },
+  { id: "f-cages", group: "feat", name: "ぜんぶの打席", lead: "7つの打席ぜんぶで、1ゲームずつ" },
   { id: "f-days3", group: "feat", name: "3日つづけて", lead: "「きょうの20球」を3日つづける" },
   ...CAGES.flatMap((c) => MEDAL_NAMES.map((m, i) => ({ id: `m-${c.id}-${i + 1}`, group: "medal" as const, name: `${c.name} ${m}`, lead: `1ゲーム ${c.medals[i]!.toLocaleString("ja-JP")}点` }))),
   ...MEDAL_NAMES.map((m, i) => ({ id: `m-derby-${i + 1}`, group: "medal" as const, name: `ダービー ${m}`, lead: `ホームラン ${DERBY_MEDALS[i]}本` })),
