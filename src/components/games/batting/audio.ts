@@ -640,6 +640,70 @@ export class BattingAudio {
     o.stop(at + 0.22);
   }
 
+  /* ---------- ピッチャーの試合 ---------- */
+
+  /** ふりかぶる、服の音 */
+  wind(dur: number): void {
+    this.puff(420, 900, dur * 0.42, 0.05, { attack: dur * 0.2, q: 0.9 });
+    this.puff(260, 180, 0.09, 0.1, { delay: dur * 0.72, q: 0.7 });
+  }
+
+  /** うでを振って、球が手をはなれる。dur は、ミットに届くまで。ぴったりだと、指先が「ピシッ」と鳴る */
+  sling(dur: number, perfect: boolean): void {
+    this.endTune(0.6);
+    this.puff(700, 3000, 0.1, 0.2, { attack: 0.06, q: 1.1 });
+    this.puff(420, perfect ? 1900 : 1300, dur, perfect ? 0.1 : 0.07, { attack: dur * 0.9, q: 1.5 });
+    if (!perfect) return;
+    this.puff(5200, 3800, 0.012, 0.3, { q: 0.8, attack: 0.0008 });
+    this.ring([[1980, 0.5, 0.3], [2970, 0.28, 0.22]], 0.12, 0.4);
+  }
+
+  /** ミットに入る「パァン」 */
+  mitt(speed: number, perfect: boolean): void {
+    const v = 0.55 + 0.45 * Math.min(1, Math.max(0, (speed - 60) / 85));
+    this.puff(1900, 640, 0.045, 0.62 * v, { q: 0.6, attack: 0.0008, echo: 0.34 * v });
+    this.puff(4200, 2200, 0.016, 0.34 * v, { q: 0.6, attack: 0.0006 });
+    this.tone(230, 92, 0.1, 0.44 * v, { attack: 0.001, echo: 0.16 });
+    if (perfect) this.tone(640, 420, 0.07, 0.2 * v, { attack: 0.001, echo: 0.4 });
+  }
+
+  /** 審判の太鼓。0 はボール（木の音）、1 はストライク（ドン）、2 は三振（ドドン！） */
+  umpire(level: 0 | 1 | 2): void {
+    if (!level) {
+      this.ring([[1040, 1, 0.06], [1690, 0.5, 0.05]], 0.16, 0.12);
+      return;
+    }
+    const don = (delay: number, v: number) => {
+      this.tone(132, 56, 0.3, 0.5 * v, { delay, attack: 0.002, echo: 0.22 });
+      this.puff(900, 260, 0.05, 0.24 * v, { delay, q: 0.7 });
+    };
+    if (level === 1) don(0, 0.8);
+    else {
+      don(0, 0.7);
+      don(0.15, 0.7);
+      don(0.34, 1.15);
+      this.ring([[1318, 0.6, 0.5], [1975, 0.35, 0.4]], 0.14, 0.4, 0.34);
+    }
+  }
+
+  /** いい守り・三振・チェンジの、短い曲。1 から 3 まで、だんだん大きく */
+  praise(level: 1 | 2 | 3): void {
+    if (level === 1) this.accent("catch", 0.12, 0);
+    else if (level === 2) this.accent("hit-1", 0.1, 1);
+    else if (!this.play("big")) this.chime(2, 0.1);
+  }
+
+  /** 打たれたときの、客席のためいき */
+  groan(): void {
+    for (const [f, k] of [[620, 1], [930, 0.7], [1500, 0.3]] as const) this.puff(f, f * 0.62, 1.3, 0.09 * k, { q: 1.7, attack: 0.18, echo: 0.2 });
+  }
+
+  /** 塁やグラブに、球がとどく */
+  glove(): void {
+    this.puff(1400, 520, 0.04, 0.3, { q: 0.7, attack: 0.001, echo: 0.16 });
+    this.tone(200, 100, 0.06, 0.2);
+  }
+
   /* ---------- 歓声と花火 ---------- */
 
   /** level 0〜1 */

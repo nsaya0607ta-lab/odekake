@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { batOf } from "@/lib/games/batting/bats";
 import { CAGES, cageOf, cagePitches, dailyOf, DERBY_MEDALS, derbyPitch, derbyWindow, windowOf, type Cage, type CageId, type ThemeId } from "@/lib/games/batting/cages";
+import { teamOf } from "@/lib/games/batting/pitching/teams";
 import { DERBY_OUTS, DERBY_OUTS_EASY, GAME_BALLS, targetOf } from "@/lib/games/batting/config";
 import { countHomers, dailyStreak, emptySave, oldSaveKey, parseSave, recordGame, saveKey, shownMedal, STAMPS, stringifySave, sumPoints, type GameMode, type Medal, type SaveData } from "@/lib/games/batting/progress";
 import { formatPoints } from "@/lib/games/batting/score";
@@ -12,16 +13,23 @@ import type { BallResult, BatId } from "@/lib/games/batting/types";
 import { lockPageScroll } from "@/lib/scroll-lock";
 import { BattingAudio } from "./audio";
 import styles from "./batting.module.css";
+import { DuelHud } from "./duel-hud";
+import { DuelLobby, type DuelSheetId } from "./duel-lobby";
+import { DuelResult } from "./duel-result";
+import { PitcherHowSheet, PitcherStampSheet, ThrowSheet } from "./duel-sheets";
 import type { BattingEngine, EngineEvents, Plan, ReplayInfo } from "./engine";
 import { useBackGuard, useTouchGuard } from "./guard";
 import { hitWord, Hud, ReplayView, type HudState } from "./hud";
 import type { DogPictures } from "./poses";
 import { ResultCard, type Finished } from "./result";
-import { BatSheet, HowSheet, SettingsSheet, StampSheet, Volumes } from "./sheets";
+import { BatSheet, HowSheet, PitcherSettingsSheet, SettingsSheet, StampSheet, Volumes } from "./sheets";
 import { BatPicture, Icon, MEDAL_NAME, MedalRow, Sheet } from "./ui";
+import { useDuel } from "./use-duel";
 
 type Screen = "loading" | "lobby" | "play" | "result" | "broken";
-type SheetId = "bats" | "stamps" | "settings" | "how" | "pause" | null;
+type SheetId = "bats" | "stamps" | "settings" | "how" | "pause" | DuelSheetId | null;
+/** 打つ（打席）か、投げる（マウンド）か */
+type Role = "bat" | "pitch";
 
 /** 打席カードの空の色 */
 const SKY: Record<ThemeId, string> = {
@@ -54,6 +62,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
   const [save, setSave] = useState<SaveData>(emptySave);
   const [screen, setScreen] = useState<Screen>("loading");
   const [mode, setMode] = useState<GameMode>("cage");
+  const [role, setRole] = useState<Role>("bat");
   const [sheet, setSheet] = useState<SheetId>(null);
   const [hud, setHud] = useState<HudState | null>(null);
   const [finished, setFinished] = useState<Finished | null>(null);
@@ -92,10 +101,17 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
   );
 
   const cage = cageOf(save.cage);
-  const theme = themeOf(mode, cage, today);
+  const theme = role === "pitch" ? teamOf(save.pitcher.team).theme : themeOf(mode, cage, today);
   const plate = plateOf(mode, mode === "daily" ? dailyOf(today, GAME_BALLS).cage : cage);
   const lookRef = useRef({ theme, plate });
   lookRef.current = { theme, plate };
+
+  const duelEnd = useCallback(() => {
+    setSheet(null);
+    setScreen("result");
+  }, []);
+  const duel = useDuel({ engine, audio, saveRef, update, onEnd: duelEnd });
+  const { drop } = duel;
 
   /* ---------- 3Dと音の用意 ---------- */
 
@@ -151,12 +167,13 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
       watch.disconnect();
       window.removeEventListener("pointerdown", wake);
       window.removeEventListener("keydown", wake);
+      drop();
       made?.destroy();
       engine.current = null;
       sound.destroy();
       audio.current = null;
     };
-  }, [userId, dogs]);
+  }, [userId, dogs, drop]);
 
   // ロビーで打席をえらぶと、景色と曲が変わる
   useEffect(() => {
@@ -210,6 +227,30 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     [update],
   );
 
+  /* ---------- 投げる ---------- */
+
+  const { duel: duelRef, open: openDuel, close: closeDuel, show: showDuel, start: startDuel, rest: restDuel } = duel;
+  const pickRole = useCallback(
+    (next: Role) => {
+      setRole(next);
+      if (next === "pitch") void openDuel().catch(() => setScreen("broken"));
+      else closeDuel();
+    },
+    [openDuel, closeDuel],
+  );
+  const pitch = useCallback(() => {
+    const next = teamOf(saveRef.current.pitcher.team).theme;
+    audio.current?.ensure();
+    audio.current?.setPaused(false);
+    audio.current?.setSong(next);
+    engine.current?.setPaused(false);
+    engine.current?.setTheme(next, true);
+    setNewcomer(!saveRef.current.pitcher.seen);
+    setSheet(null);
+    setScreen("play");
+    startDuel();
+  }, [startDuel]);
+
   const toLobby = useCallback(() => {
     planRef.current = null;
     setSheet(null);
@@ -219,16 +260,18 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     setFinished(null);
     audio.current?.setPaused(false);
     engine.current?.setPaused(false);
-    engine.current?.lobby();
+    if (role === "pitch") showDuel();
+    else engine.current?.lobby();
     setScreen("lobby");
-  }, []);
+  }, [role, showDuel]);
 
   const pause = useCallback(() => {
-    if (!planRef.current) return;
+    if (role === "pitch") restDuel();
+    else if (!planRef.current) return;
     engine.current?.setPaused(true);
     audio.current?.setPaused(true);
     setSheet("pause");
-  }, []);
+  }, [role, restDuel]);
 
   const resume = useCallback(() => {
     setSheet(null);
@@ -320,6 +363,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
 
   useEffect(() => {
     if (screen !== "play" || sheet) return;
+    const hand = role === "pitch" ? duelRef.current : engine.current;
     const down = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.code === "KeyP") {
         e.preventDefault();
@@ -328,16 +372,19 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
       }
       // ボタンにいるときの Enter・スペースは、そのボタンのもの
       if ((e.target as HTMLElement).closest?.("button")) return;
-      if (engine.current?.key(e.code, true, e.timeStamp)) e.preventDefault();
+      if (hand?.key(e.code, true, e.timeStamp)) e.preventDefault();
     };
-    const up = (e: KeyboardEvent) => engine.current?.key(e.code, false, e.timeStamp);
+    const up = (e: KeyboardEvent) => hand?.key(e.code, false, e.timeStamp);
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
     };
-  }, [screen, sheet, pause]);
+  }, [screen, sheet, pause, role, duelRef]);
+
+  /** いま、指やキーで動かすもの */
+  const hands = () => (role === "pitch" ? duel.duel.current : engine.current);
 
   const point = (e: ReactPointerEvent) => {
     const r = canvas.current!.getBoundingClientRect();
@@ -354,20 +401,20 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
         <div
           className={styles.surface}
           role="application"
-          aria-label="打席。画面の下に指をおき、すべらせてバットを合わせ、はなすと振ります。矢印キーとスペースキーでも打てます"
+          aria-label={role === "pitch" ? "マウンド。画面の下に指をおき、すべらせてねらい、はなすとふりかぶります。わっかが重なったらタップで投げます。矢印キーとスペースキーでも投げられます" : "打席。画面の下に指をおき、すべらせてバットを合わせ、はなすと振ります。矢印キーとスペースキーでも打てます"}
           tabIndex={-1}
           onPointerDown={(e) => {
             if (e.button > 0) return;
             const [x, y] = point(e);
             e.currentTarget.setPointerCapture?.(e.pointerId);
-            engine.current?.pointerDown(e.pointerId, x, y, e.timeStamp, e.pointerType === "mouse");
+            hands()?.pointerDown(e.pointerId, x, y, e.timeStamp, e.pointerType === "mouse");
           }}
           onPointerMove={(e) => {
             const [x, y] = point(e);
-            engine.current?.pointerMove(e.pointerId, x, y, e.timeStamp, e.pointerType === "mouse");
+            hands()?.pointerMove(e.pointerId, x, y, e.timeStamp, e.pointerType === "mouse");
           }}
-          onPointerUp={(e) => engine.current?.pointerUp(e.pointerId, e.timeStamp, false)}
-          onPointerCancel={(e) => engine.current?.pointerUp(e.pointerId, e.timeStamp, true)}
+          onPointerUp={(e) => hands()?.pointerUp(e.pointerId, e.timeStamp, false)}
+          onPointerCancel={(e) => hands()?.pointerUp(e.pointerId, e.timeStamp, true)}
           onContextMenu={(e) => e.preventDefault()}
         />
       ) : null}
@@ -398,6 +445,31 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
           today={today}
           ready={screen === "lobby"}
           pictures={pictures}
+          role={role}
+          onRole={(r) => {
+            ding();
+            pickRole(r);
+          }}
+          duel={
+            role === "pitch" ? (
+              <DuelLobby
+                save={save.pitcher}
+                ready={duel.ready}
+                faces={duel.faces}
+                sky={SKY}
+                onTeam={(team) => {
+                  ding();
+                  update((s) => ({ ...s, pitcher: { ...s.pitcher, team } }));
+                  showDuel();
+                }}
+                onSheet={(s) => {
+                  ding();
+                  setSheet(s);
+                }}
+                onStart={pitch}
+              />
+            ) : null
+          }
           onMode={(m) => {
             ding();
             setMode(m);
@@ -416,7 +488,9 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
 
       {screen === "play" && hud && !replay ? <Hud s={hud} distance={distance} onPause={pause} onSwing={pickSwing} newcomer={newcomer} /> : null}
       {replay ? <ReplayView info={replay} distance={distance} onSkip={() => engine.current?.skipReplay()} /> : null}
-      {screen === "result" && finished ? <ResultCard key={finished.key} f={finished} audio={audio.current} pictures={pictures} hidden={watching} onWatch={again ? watch : null} onAgain={start} onLobby={toLobby} /> : null}
+      {screen === "play" && role === "pitch" && duel.hud ? <DuelHud s={duel.hud} newcomer={newcomer} onPause={pause} onKind={duel.pick} /> : null}
+      {screen === "result" && role === "pitch" && duel.finished ? <DuelResult key={duel.finished.key} f={duel.finished} audio={audio.current} onAgain={pitch} onLobby={toLobby} /> : null}
+      {screen === "result" && role === "bat" && finished ? <ResultCard key={finished.key} f={finished} audio={audio.current} pictures={pictures} hidden={watching} onWatch={again ? watch : null} onAgain={start} onLobby={toLobby} /> : null}
 
       {sheet === "bats" ? (
         <BatSheet
@@ -431,18 +505,32 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
       ) : null}
       {sheet === "stamps" ? <StampSheet save={save} onClose={closeSheet} /> : null}
       {sheet === "how" ? <HowSheet save={save} onClose={closeSheet} /> : null}
-      {sheet === "settings" ? <SettingsSheet save={save} onSound={ding} onChange={(part) => update((s) => ({ ...s, ...part }))} onClose={closeSheet} /> : null}
+      {sheet === "throws" ? <ThrowSheet save={save.pitcher} onClose={closeSheet} /> : null}
+      {sheet === "p-stamps" ? <PitcherStampSheet save={save.pitcher} onClose={closeSheet} /> : null}
+      {sheet === "p-how" ? <PitcherHowSheet onClose={closeSheet} /> : null}
+      {sheet === "settings" && role === "pitch" ? (
+        <PitcherSettingsSheet
+          save={save.pitcher}
+          onSound={ding}
+          onChange={(part) => {
+            update((s) => ({ ...s, pitcher: { ...s.pitcher, ...part } }));
+            showDuel();
+          }}
+          onClose={closeSheet}
+        />
+      ) : null}
+      {sheet === "settings" && role === "bat" ? <SettingsSheet save={save} onSound={ding} onChange={(part) => update((s) => ({ ...s, ...part }))} onClose={closeSheet} /> : null}
       {sheet === "pause" ? (
         <Sheet title="ひとやすみ" onClose={resume}>
           <div className={styles.pauseButtons}>
             <button type="button" className={styles.mainButton} onClick={resume}>
               つづける
             </button>
-            <button type="button" className={styles.subButton} onClick={start}>
+            <button type="button" className={styles.subButton} onClick={role === "pitch" ? pitch : start}>
               はじめから
             </button>
             <button type="button" className={styles.subButton} onClick={toLobby}>
-              やめて、打席をえらぶ
+              {role === "pitch" ? "やめて、相手をえらぶ" : "やめて、打席をえらぶ"}
             </button>
           </div>
           <Volumes onSound={ding} />
@@ -454,7 +542,7 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
 
 /* ---------- ロビー ---------- */
 
-function Lobby({ save, mode, today, ready, pictures, onMode, onCage, onSheet, onStart }: { save: SaveData; mode: GameMode; today: string; ready: boolean; pictures: Map<BatId, string>; onMode: (m: GameMode) => void; onCage: (id: CageId) => void; onSheet: (s: SheetId) => void; onStart: () => void }) {
+function Lobby({ save, mode, today, ready, pictures, role, duel, onRole, onMode, onCage, onSheet, onStart }: { save: SaveData; mode: GameMode; today: string; ready: boolean; pictures: Map<BatId, string>; role: Role; /** 「投げる」のときの中身 */ duel: ReactNode; onRole: (r: Role) => void; onMode: (m: GameMode) => void; onCage: (id: CageId) => void; onSheet: (s: SheetId) => void; onStart: () => void }) {
   const row = useRef<HTMLDivElement>(null);
   const daily = useMemo(() => dailyOf(today, GAME_BALLS), [today]);
   const bat = batOf(save.bat);
@@ -480,101 +568,114 @@ function Lobby({ save, mode, today, ready, pictures, onMode, onCage, onSheet, on
           <small>わんこ</small>
           <span>バッティングセンター</span>
         </h1>
-        <button type="button" className={styles.roundButton} onClick={() => onSheet("settings")} aria-label="打ちかた・音">
+        <button type="button" className={styles.roundButton} onClick={() => onSheet("settings")} aria-label={role === "pitch" ? "投げかた・音" : "打ちかた・音"}>
           <Icon name="gear" />
         </button>
       </header>
 
       <section className={styles.panel} aria-label="受付">
-        <div className={styles.tabs} role="group" aria-label="遊びかたをえらぶ">
-          {MODES.map((m) => (
-            <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => onMode(m.id)}>
-              {m.name}
-              {m.id === "daily" && !save.daily[today] ? <i aria-label="まだ遊んでいません" /> : null}
-            </button>
-          ))}
+        <div className={styles.roles} role="group" aria-label="打つか、投げるか">
+          <button type="button" aria-pressed={role === "bat"} onClick={() => role === "bat" || onRole("bat")} disabled={!ready}>
+            打つ
+          </button>
+          <button type="button" aria-pressed={role === "pitch"} onClick={() => role === "pitch" || onRole("pitch")} disabled={!ready}>
+            投げる
+            {save.pitcher.seen ? null : <i>NEW</i>}
+          </button>
         </div>
-
-        {mode === "cage" ? (
-          <div ref={row} className={styles.cages}>
-            {CAGES.map((c) => {
-              const rec = save.cages[c.id];
-              return (
-                <button key={c.id} type="button" className={styles.cageCard} aria-pressed={save.cage === c.id} aria-label={`${c.name} ${c.label}${c.unit} むずかしさ${c.level}${rec?.score ? ` ベスト${formatPoints(rec.score)}点` : ""}`} onClick={() => onCage(c.id)} style={{ "--sky": SKY[c.theme] } as CSSProperties}>
-                  <span className={styles.cageSpeed} data-text={c.unit !== "km/h" || undefined}>
-                    <b>{c.label}</b>
-                    <small>{c.unit}</small>
-                  </span>
-                  <span className={styles.cageName}>{c.name}</span>
-                  <span className={styles.cageLevel} aria-hidden="true">
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <i key={n} data-on={n <= c.level || undefined} />
-                    ))}
-                  </span>
-                  <span className={styles.cageBest}>
-                    <MedalRow level={shownMedal(save, c.id)} size={17} />
-                    <b>{rec?.score ? formatPoints(rec.score) : "--"}</b>
-                  </span>
+        {duel ?? (
+          <>
+            <div className={styles.tabs} role="group" aria-label="遊びかたをえらぶ">
+              {MODES.map((m) => (
+                <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => onMode(m.id)}>
+                  {m.name}
+                  {m.id === "daily" && !save.daily[today] ? <i aria-label="まだ遊んでいません" /> : null}
                 </button>
-              );
-            })}
-          </div>
-        ) : mode === "derby" ? (
-          <div className={styles.modeCard} style={{ "--sky": SKY.matsuri } as CSSProperties}>
-            <p>
-              ホームランじゃない球が<b>{save.aim === "auto" ? DERBY_OUTS_EASY : DERBY_OUTS}球</b>になるまで、打ちまくり。打つほど、球が速くなります。
-            </p>
-            <dl>
-              <div><dt>ベスト</dt><dd>{save.derby ? save.derby.homers : "--"}<small>本</small></dd></div>
-              <div><dt>メダル</dt><dd><MedalRow level={shownMedal(save, "derby")} size={24} /></dd></div>
-              <div><dt>めやす</dt><dd className={styles.small}>{DERBY_MEDALS.join("・")}本</dd></div>
-            </dl>
-          </div>
-        ) : (
-          <div className={styles.modeCard} style={{ "--sky": SKY[daily.cage.theme] } as CSSProperties}>
-            <p>
-              <b>{month}月{day}日</b>は「{daily.cage.name}」。だれが遊んでも、同じ20球・同じ風です。
-            </p>
-            <dl>
-              <div><dt>きょうの点</dt><dd>{save.daily[today] ? formatPoints(save.daily[today]!) : "--"}</dd></div>
-              <div><dt>風</dt><dd className={styles.small}>{daily.windText}</dd></div>
-              <div><dt>つづけて</dt><dd>{streak}<small>日</small></dd></div>
-            </dl>
-          </div>
+              ))}
+            </div>
+
+            {mode === "cage" ? (
+              <div ref={row} className={styles.cages}>
+                {CAGES.map((c) => {
+                  const rec = save.cages[c.id];
+                  return (
+                    <button key={c.id} type="button" className={styles.cageCard} aria-pressed={save.cage === c.id} aria-label={`${c.name} ${c.label}${c.unit} むずかしさ${c.level}${rec?.score ? ` ベスト${formatPoints(rec.score)}点` : ""}`} onClick={() => onCage(c.id)} style={{ "--sky": SKY[c.theme] } as CSSProperties}>
+                      <span className={styles.cageSpeed} data-text={c.unit !== "km/h" || undefined}>
+                        <b>{c.label}</b>
+                        <small>{c.unit}</small>
+                      </span>
+                      <span className={styles.cageName}>{c.name}</span>
+                      <span className={styles.cageLevel} aria-hidden="true">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <i key={n} data-on={n <= c.level || undefined} />
+                        ))}
+                      </span>
+                      <span className={styles.cageBest}>
+                        <MedalRow level={shownMedal(save, c.id)} size={17} />
+                        <b>{rec?.score ? formatPoints(rec.score) : "--"}</b>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : mode === "derby" ? (
+              <div className={styles.modeCard} style={{ "--sky": SKY.matsuri } as CSSProperties}>
+                <p>
+                  ホームランじゃない球が<b>{save.aim === "auto" ? DERBY_OUTS_EASY : DERBY_OUTS}球</b>になるまで、打ちまくり。打つほど、球が速くなります。
+                </p>
+                <dl>
+                  <div><dt>ベスト</dt><dd>{save.derby ? save.derby.homers : "--"}<small>本</small></dd></div>
+                  <div><dt>メダル</dt><dd><MedalRow level={shownMedal(save, "derby")} size={24} /></dd></div>
+                  <div><dt>めやす</dt><dd className={styles.small}>{DERBY_MEDALS.join("・")}本</dd></div>
+                </dl>
+              </div>
+            ) : (
+              <div className={styles.modeCard} style={{ "--sky": SKY[daily.cage.theme] } as CSSProperties}>
+                <p>
+                  <b>{month}月{day}日</b>は「{daily.cage.name}」。だれが遊んでも、同じ20球・同じ風です。
+                </p>
+                <dl>
+                  <div><dt>きょうの点</dt><dd>{save.daily[today] ? formatPoints(save.daily[today]!) : "--"}</dd></div>
+                  <div><dt>風</dt><dd className={styles.small}>{daily.windText}</dd></div>
+                  <div><dt>つづけて</dt><dd>{streak}<small>日</small></dd></div>
+                </dl>
+              </div>
+            )}
+            <p className={styles.lead}>{mode === "cage" ? cageOf(save.cage).lead : mode === "derby" ? "花火がよく見える、夏まつりの夜に" : "何回でも遊べます。いちばんいい点がのこります"}</p>
+
+            <div className={styles.shelf}>
+              <button type="button" onClick={() => onSheet("bats")}>
+                <span className={styles.shelfBat}><BatPicture id={bat.id} pictures={pictures} /></span>
+                <span>
+                  <small>バット</small>
+                  <b>{bat.name}</b>
+                </span>
+              </button>
+              <button type="button" onClick={() => onSheet("stamps")}>
+                <Icon name="stamp" />
+                <span>
+                  <small>スタンプ</small>
+                  <b>
+                    {save.stamps.length}
+                    <em>/{STAMPS.length}</em>
+                  </b>
+                </span>
+              </button>
+              <button type="button" onClick={() => onSheet("how")} data-new={!save.seen || undefined}>
+                <Icon name="help" />
+                <span>
+                  <small>はじめて？</small>
+                  <b>あそびかた</b>
+                </span>
+              </button>
+            </div>
+
+            <button type="button" className={`${styles.mainButton} ${styles.startButton}`} onClick={onStart} disabled={!ready}>
+              {ready ? "打席に入る" : "じゅんび中…"}
+              {ready ? <small>{save.aim === "self" ? "ねらって打つ" : "かんたん（点は3分の1）"}・{save.hand === "right" ? "右打ち" : "左打ち"}</small> : null}
+            </button>
+          </>
         )}
-        <p className={styles.lead}>{mode === "cage" ? cageOf(save.cage).lead : mode === "derby" ? "花火がよく見える、夏まつりの夜に" : "何回でも遊べます。いちばんいい点がのこります"}</p>
-
-        <div className={styles.shelf}>
-          <button type="button" onClick={() => onSheet("bats")}>
-            <span className={styles.shelfBat}><BatPicture id={bat.id} pictures={pictures} /></span>
-            <span>
-              <small>バット</small>
-              <b>{bat.name}</b>
-            </span>
-          </button>
-          <button type="button" onClick={() => onSheet("stamps")}>
-            <Icon name="stamp" />
-            <span>
-              <small>スタンプ</small>
-              <b>
-                {save.stamps.length}
-                <em>/{STAMPS.length}</em>
-              </b>
-            </span>
-          </button>
-          <button type="button" onClick={() => onSheet("how")} data-new={!save.seen || undefined}>
-            <Icon name="help" />
-            <span>
-              <small>はじめて？</small>
-              <b>あそびかた</b>
-            </span>
-          </button>
-        </div>
-
-        <button type="button" className={`${styles.mainButton} ${styles.startButton}`} onClick={onStart} disabled={!ready}>
-          {ready ? "打席に入る" : "じゅんび中…"}
-          {ready ? <small>{save.aim === "self" ? "ねらって打つ" : "かんたん（点は3分の1）"}・{save.hand === "right" ? "右打ち" : "左打ち"}</small> : null}
-        </button>
       </section>
     </main>
   );

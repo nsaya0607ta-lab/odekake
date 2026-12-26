@@ -42,7 +42,7 @@ export function launcherItems({ sns, memoryGame }: LauncherOptions): LauncherIte
     app({ id: "pinball", name: "ご当地ピンボール", href: "/games/pinball", tint: ["#ffb4a4", "#d9545b"], keywords: ["ぴんぼーる", "ピンボール", "ご当地", "赤コイン", "ステージ", "ゲーム"], shortcuts: [{ label: "遊ぶ", href: "/games/pinball" }, { label: "ルールとスキル", href: "/games/pinball/guide" }] }),
     app({ id: "kakure-kanji", name: "かくれ漢字", href: "/games/kakure-kanji", tint: ["#fbe9c6", "#e7a676"], keywords: ["かくれかんじ", "漢字", "かんじ", "パズル", "ゲーム"], shortcuts: [{ label: "遊ぶ", href: "/games/kakure-kanji" }] }),
     app({ id: "galaxy-golf", name: "まんまる銀河ゴルフ", href: "/games/galaxy-golf", tint: ["#6f63c4", "#2b2a6b"], keywords: ["ぎんがごるふ", "まんまる", "銀河", "宇宙", "星", "ゴルフ", "ボール", "重力", "ゲーム"], shortcuts: [{ label: "遊ぶ", href: "/games/galaxy-golf" }] }),
-    app({ id: "batting-center", name: "バッティング", href: "/games/batting-center", tint: ["#6fb6ee", "#2f7a3f"], keywords: ["ばってぃんぐせんたー", "わんこバッティングセンター", "野球", "やきゅう", "ホームラン", "バット", "ボール", "ゲーム"], shortcuts: [{ label: "遊ぶ", href: "/games/batting-center" }] }),
+    app({ id: "batting-center", name: "バッティング", href: "/games/batting-center", tint: ["#6fb6ee", "#2f7a3f"], keywords: ["ばってぃんぐせんたー", "わんこバッティングセンター", "野球", "やきゅう", "ホームラン", "バット", "ボール", "ピッチャー", "投球", "対戦", "ゲーム"], shortcuts: [{ label: "遊ぶ", href: "/games/batting-center" }] }),
   ];
   if (memoryGame) {
     games.push(app({ id: "memory-game", name: "しん犬すいじゃく", href: "/memory-game-preview", tint: ["#a6eef4", "#2fb2cf"], keywords: ["しんけいすいじゃく", "めもりー", "ゲーム"] }));

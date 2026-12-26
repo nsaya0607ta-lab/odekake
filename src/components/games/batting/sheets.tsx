@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { BATS } from "@/lib/games/batting/bats";
 import { TARGETS } from "@/lib/games/batting/config";
+import type { PitcherSave } from "@/lib/games/batting/pitching/record";
 import { hasBat, STAMPS, type SaveData } from "@/lib/games/batting/progress";
 import { SWINGS } from "@/lib/games/batting/swings";
 import { formatPoints, POINTS } from "@/lib/games/batting/score";
@@ -169,6 +170,33 @@ function Choice<T extends string>({ label, value, options, onPick }: { label: st
         </button>
       ))}
     </fieldset>
+  );
+}
+
+/** ピッチャーの設定 */
+export function PitcherSettingsSheet({ save, onChange, onSound, onClose }: { save: PitcherSave; onChange: (part: Partial<Pick<PitcherSave, "hand" | "ease">>) => void; onSound: () => void; onClose: () => void }) {
+  return (
+    <Sheet title="投げかた・音" onClose={onClose}>
+      <Choice<"self" | "auto">
+        label="リリース"
+        value={save.ease ? "auto" : "self"}
+        onPick={(v) => onChange({ ease: v === "auto" })}
+        options={[
+          { id: "self", name: "自分でタップ", lead: "わっかが重なったら、タップ。ぴったりだと速くなる" },
+          { id: "auto", name: "おまかせ", lead: "ねらうだけでいい。ナイスリリースは出ない" },
+        ]}
+      />
+      <Choice<Hand>
+        label="うで"
+        value={save.hand}
+        onPick={(hand) => onChange({ hand })}
+        options={[
+          { id: "right", name: "右投げ", lead: "カーブは、左へ曲がる" },
+          { id: "left", name: "左投げ", lead: "カーブは、右へ曲がる" },
+        ]}
+      />
+      <Volumes onSound={onSound} />
+    </Sheet>
   );
 }
 

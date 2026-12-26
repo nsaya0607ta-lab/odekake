@@ -30,23 +30,29 @@ export const PITCH_KINDS: Record<PitchKind, KindSpec> = {
 };
 
 /** ほんものの速さで、ホームベースに届くまでの秒数 */
-const realTime = (speed: number): number => -RELEASE.z / ((speed / 3.6) * 0.95);
+const realTime = (p: Pick<Pitch, "speed" | "from">): number => -(p.from ?? RELEASE).z / ((p.speed / 3.6) * 0.95);
 
 /** 画面の中で、はなれてからホームベースの上に来るまでの秒数 */
-export const pitchTime = (p: Pick<Pitch, "speed">): number => realTime(p.speed) * PACE;
+export const pitchTime = (p: Pick<Pitch, "speed" | "from">): number => realTime(p) * PACE;
+
+const STILL = { x: 1, y: 1 };
 
 /** はなれてから t 秒の、球の場所。ホームベースを過ぎても、そのまま進む */
 export function pitchAt(p: Pitch, t: number, out: Vec = { x: 0, y: 0, z: 0 }): Vec {
   const k = PITCH_KINDS[p.kind];
+  const from = p.from ?? RELEASE;
   const u = t / pitchTime(p);
-  const real = realTime(p.speed);
+  const real = realTime(p);
+  const side = p.bend ?? STILL;
+  const bx = k.bx * side.x;
+  const by = k.by * side.y;
   const drop = -0.5 * GRAVITY * real * real * (1 - k.lift);
   const bend = u ** k.late;
   // まっすぐの線＋重力で落ちるぶん＋曲がるぶん。ちょうど u = 1 で、ねらった場所を通る
-  out.x = RELEASE.x + (p.x - k.bx - RELEASE.x) * u + k.bx * bend;
-  out.y = Math.max(0.05, RELEASE.y + (p.y - k.by - drop - RELEASE.y) * u + drop * u * u + k.by * bend);
+  out.x = from.x + (p.x - bx - from.x) * u + bx * bend;
+  out.y = Math.max(0.05, from.y + (p.y - by - drop - from.y) * u + drop * u * u + by * bend);
   // 空気で少しおそくなる
-  out.z = RELEASE.z * (1 - u * (1.05 - 0.05 * u));
+  out.z = from.z * (1 - u * (1.05 - 0.05 * u));
   return out;
 }
 
@@ -60,8 +66,9 @@ export function markAt(p: Pitch, t: number, out: { x: number; y: number } = { x:
   const u = Math.min(1, Math.max(0, t / pitchTime(p)));
   // 曲がった量 u^late に、いまの曲がるいきおい × のこりの時間 を足す
   const left = 1 - u ** k.late - k.late * u ** (k.late - 1) * (1 - u);
-  out.x = p.x - k.bx * left;
-  out.y = p.y - k.by * left;
+  const side = p.bend ?? STILL;
+  out.x = p.x - k.bx * side.x * left;
+  out.y = p.y - k.by * side.y * left;
   return out;
 }
 
