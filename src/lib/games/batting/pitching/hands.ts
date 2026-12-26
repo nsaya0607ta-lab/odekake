@@ -23,5 +23,5 @@ export function swung(pitch: Pitch, s: Swing | null, batter: Batter, h: Hands): 
   // はしに当たったファウルの飛びかたも、ずれだけで決まる
   const off = [Math.abs(hit.dy) / reachY(h.bat, swing), Math.min(1, Math.abs(s.err) / (fairWindow(window, h.bat, swing) * 1.65))];
   let i = 0;
-  return { swing: s, contact: drive(hit, { hand: h.hand, bat: h.bat, swing, err: s.err, power: batter.stats.power }, () => Math.min(1, off[i++ % 2]!)) };
+  return { swing: s, contact: drive(hit, { speed: pitch.speed, hand: h.hand, bat: h.bat, swing, err: s.err, power: batter.stats.power }, () => Math.min(1, off[i++ % 2]!)) };
 }

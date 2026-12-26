@@ -5,9 +5,10 @@
  * ・早く振ると引っぱり（右打ちなら左へ）、おそいと流し。ずれすぎるとファウル、もっとずれると空振り
  * ・いちばん飛ぶタイミングは、コースで変わる（bestTiming）。内角は早め、外角はおそめ
  * ・球の少し下をたたくと上がり、上をたたくとゴロになる
+ * ・打球の速さは、ほんものの野球と同じ式（solidSpeed）。同じ当たりなら、速い球ほど遠くへ飛ぶ
  */
 import type { BatSpec } from "./bats";
-import { BALL_TOUCH, BAT_TILT, BEST_DY, COURSE_SHIFT, FAIR_WINDOW, GRIP_REACH, JUST_RATIO, TIP_REACH, TOUCH_RATIO, ZONE } from "./config";
+import { BALL_TOUCH, BAT_SPEED, BAT_TILT, BEST_DY, BOUNCE, COURSE_SHIFT, FAIR_WINDOW, GRIP_REACH, JUST_RATIO, PLATE_RATE, TIP_REACH, TOUCH_RATIO, ZONE } from "./config";
 import type { SwingSpec } from "./swings";
 import type { AimMode, Contact, Hand, Pitch } from "./types";
 
@@ -35,6 +36,9 @@ export const reachY = (bat: BatSpec, swing: SwingSpec): number => bat.thick * sw
 
 /** この球を、いちばん強く打てるタイミング（fairWindow の何倍か。マイナスは早い）。内角ほど早く、外角ほどおそい */
 export const bestTiming = (pitch: Pitch, hand: Hand): number => clamp(pitch.x / ZONE.x, -1, 1) * (hand === "right" ? 1 : -1) * COURSE_SHIFT;
+
+/** しんで打ったときの、打球の速さ（km/h）。球が速いほど、はねかえりも速い（BOUNCE の式） */
+export const solidSpeed = (speed: number): number => BOUNCE * PLATE_RATE * speed + (1 + BOUNCE) * BAT_SPEED;
 
 /** 球が、バットのしんからどれだけ先（dx）・バットの軸からどれだけ上（dy）を通るか（m） */
 export function gapOf(pitch: Pitch, aim: { x: number; y: number }, hand: Hand): { dx: number; dy: number } {
@@ -77,7 +81,7 @@ export function meet(s: SwingInput): Contact | null {
   // 「かんたん」は、いつもいい高さで打てるので、まんなかを外したときの力を、すこし下げる
   const [base, extra] = s.mode === "self" ? [1, 0.12] : [0.95, 0.18];
   const sweet = extra * Math.exp(-((off / 0.12) ** 2) - ((dy - BEST_DY) / 0.03) ** 2 - (dx / 0.09) ** 2);
-  const ev = (141 + 0.07 * s.pitch.speed) * base * s.bat.power * s.swing.power * quality * (1 + sweet);
+  const ev = solidSpeed(s.pitch.speed) * base * s.bat.power * s.swing.power * quality * (1 + sweet);
 
   // 下をたたくほどバックスピン。流した球・引っぱった球は、ファウルのほうへ切れていく
   const spin = clamp(900 + la * 62, -2200, 4200);

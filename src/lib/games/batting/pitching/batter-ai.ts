@@ -124,5 +124,5 @@ export function react(batter: Batter, pitch: Pitch, guess: Guess, past: readonly
   const swing: SwingId = two ? "meet" : near && power > 0.42 && r() < power ? "full" : "normal";
   const hit = meet({ pitch, err, mode: "self", aim, hand: batter.hand, bat: batOf("wood"), swing: swingOf(swing), window: 1 });
   if (!hit) return { swing: { err, aim, swing }, contact: null };
-  return { swing: { err, aim, swing }, contact: drive(hit, { hand: batter.hand, bat: batOf("wood"), swing: swingOf(swing), err, power }, r) };
+  return { swing: { err, aim, swing }, contact: drive(hit, { speed: pitch.speed, hand: batter.hand, bat: batOf("wood"), swing: swingOf(swing), err, power }, r) };
 }

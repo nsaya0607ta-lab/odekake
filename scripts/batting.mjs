@@ -314,6 +314,18 @@ function verify() {
   });
 
   part("打ち分け：左・まんなか・右のどこへも、ホームランが打てる。そろうとボーナス", () => {
+    // ほんものの野球と同じ：打球の速さ ＝ 0.2 × 届いた球の速さ ＋ 1.2 × バットの速さ。同じ当たりなら、速い球ほど遠くへ飛ぶ
+    {
+      ok(near(K.solidSpeed(150) - K.solidSpeed(70), C.BOUNCE * C.PLATE_RATE * 80) && near(K.solidSpeed(0), (1 + C.BOUNCE) * C.BAT_SPEED), "打球の速さが、はねかえりの式とちがう");
+      const end = (v) => { const p = { kind: "straight", speed: v, x: 0, y: 0.8, gold: false }; const t = P.pitchTime(p); return ((P.pitchAt(p, t + 1e-4).z - P.pitchAt(p, t - 1e-4).z) / 2e-4) * C.PACE * 3.6; };
+      for (const v of [70, 110, 150]) ok(Math.abs(end(v) / v - C.PLATE_RATE) < 0.01, `${v}km/h：届くときの速さが、投球の計算とちがう`);
+      for (const b of B.BATS) for (const style of W.SWINGS) for (const mode of ["self", "auto"]) for (const [n, up] of [[0, 0.02], [0.2, 0.03], [-0.3, 0.01]]) {
+        const at = [70, 90, 110, 130, 150].map((v) => swing({ kind: "straight", speed: v, x: 0, y: 0.8, gold: false }, n * K.fairWindow(1, b, style), { mode, bat: b, style, aim: { x: 0, y: 0.8 - up } }));
+        const same = at.every((r) => r && near(r.contact.launch.la, at[0].contact.launch.la) && near(r.contact.launch.spray, at[0].contact.launch.spray));
+        ok(same && at.every((r, i) => !i || r.contact.launch.ev > at[i - 1].contact.launch.ev + 2), `${b.name}・${style.name}：速い球なのに、打球が速くならない`);
+        if (n === 0 && up === 0.02) ok(at.every((r, i) => !i || r.flight.carry > at[i - 1].flight.carry + 2) && at[4].flight.carry - at[0].flight.carry > 10, `${b.name}・${style.name}：いい当たりが、速い球で遠くへ飛ばない`);
+      }
+    }
     for (const mode of ["self", "auto"]) for (const hand of ["right", "left"]) for (const style of W.SWINGS) {
       const got = new Set();
       for (const x of [-0.2, 0, 0.2]) for (let i = -20; i <= 20; i += 1) {
