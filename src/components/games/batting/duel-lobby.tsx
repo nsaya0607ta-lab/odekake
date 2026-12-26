@@ -23,7 +23,7 @@ function Past({ kind, team, pitcher, games }: { kind: DuelKind; team: TeamId; pi
     const r = pitcher.teams[team];
     return (
       <span className={styles.cageBest}>
-        <MedalRow level={shownPitcherMedal(pitcher, team)} size={17} />
+        <MedalRow level={shownPitcherMedal(pitcher, team)} size={17} of={3} />
         <b>{r ? `${r.runs}点` : "--"}</b>
       </span>
     );

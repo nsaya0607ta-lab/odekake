@@ -346,7 +346,8 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
         const reached = (balls: readonly BallResult[]) => goals?.filter((g) => value(balls) >= g).length ?? 0;
         const medal = reached(all);
         const fresh = medal > reached(all.slice(0, -1)) ? (medal as Medal) : 0;
-        if (fresh) audio.current?.medal(fresh - 1);
+        if (fresh === 4) engine.current?.salute();
+        else if (fresh) audio.current?.medal(fresh - 1);
         change({ call: { id: id(), result, slip, medal: fresh }, slip: result.err === null ? null : { id: id(), slip }, balls: [...all], flying: false, ...(result.wide || fresh ? { shout: { id: id(), text: fresh ? `${MEDAL_NAME[fresh]}！` : "広角打法！" } } : null), word: result.kind === "miss" ? { id: id(), text: "ブンッ", power: 0.3 } : null });
       },
       onClear: () => change({ word: null, call: null, shout: null, flying: false }),
@@ -580,6 +581,7 @@ function Lobby({ save, mode, today, ready, pictures, role, duel, onRole, onMode,
   const daily = useMemo(() => dailyOf(today, GAME_BALLS), [today]);
   const bat = batOf(save.bat);
   const streak = dailyStreak(save, today);
+  const nextDerby = (DERBY_MEDALS as readonly number[])[shownMedal(save, "derby")];
   const [, month, day] = today.split("-").map(Number);
 
   // えらんだカードを、まんなかへ
@@ -658,7 +660,7 @@ function Lobby({ save, mode, today, ready, pictures, role, duel, onRole, onMode,
                 <dl>
                   <div><dt>ベスト</dt><dd>{save.derby ? save.derby.homers : "--"}<small>本</small></dd></div>
                   <div><dt>メダル</dt><dd><MedalRow level={shownMedal(save, "derby")} size={24} /></dd></div>
-                  <div><dt>めやす</dt><dd className={styles.small}>{DERBY_MEDALS.join("・")}本</dd></div>
+                  <div><dt>つぎのメダル</dt><dd>{nextDerby ? <>{nextDerby}<small>本</small></> : <small>ぜんぶ取った！</small>}</dd></div>
                 </dl>
               </div>
             ) : (

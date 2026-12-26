@@ -92,7 +92,7 @@ export function StampSheet({ save, onClose }: { save: SaveData; onClose: () => v
         <b>{save.stamps.length}</b> / {all.length} こ。タップすると、もらいかたがわかります。
       </p>
       {GROUPS.map((g) => (
-        <section key={g.id} className={styles.stampGroup}>
+        <section key={g.id} className={styles.stampGroup} data-rows={g.id === "medal" || undefined}>
           <h3>{g.title}</h3>
           <ul>
             {all.filter((s) => s.group === g.id).map((s) => {
@@ -334,6 +334,7 @@ export function HowSheet({ save, onClose }: { save: SaveData; onClose: () => voi
             <div><dt>つづけて前に打つ<small>空振りとファウルで、もとにもどる</small></dt><dd>だんだん2倍まで</dd></div>
             <div><dt>金のボール（10球め・20球め）</dt><dd>2倍</dd></div>
           </dl>
+          <p>打席とダービーには、銅・銀・金・<b>プラチナ</b>のメダルがあります。つぎのメダルに近づくと、点の下のゲージがのびます。</p>
         </li>
         <li>
           <b>グラウンドの的をねらう</b>

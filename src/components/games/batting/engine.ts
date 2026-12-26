@@ -98,6 +98,8 @@ const WINDUP = 1.25;
 /** 速さがひみつの打席で、投げるまで出しておく札と、数字が1秒に回る数 */
 const SECRET = "？？？";
 const ROLL_HZ = 14;
+/** プラチナメダルの花火の色（外・内） */
+const PLATINUM = [["#f4fdff", "#8fe3ff"], ["#a9ecff", "#ffffff"], ["#d9ccff", "#ffffff"]] as const;
 const ARM_THROW = 0.42;
 const ARM_REST = ARM_THROW - 3.78;
 const PIVOT = { x: -0.936, y: 1.625, z: -18.27, r: 1.378 };
@@ -994,6 +996,27 @@ export class BattingEngine {
       const a = (i / Math.max(1, n - 1) - 0.5) * 1.1 + Math.atan2(x, -z) * 0.75;
       const r = 118 + (i % 3) * 14;
       this.fx.firework(Math.sin(a) * r, 34 + ((i * 7) % 5) * 5, -Math.cos(a) * r, 0.75 + (i % 3) * 0.16, 0.12 + i * 0.2);
+    }
+  }
+
+  /** プラチナメダルにとどいた：空いっぱいの、白と水色の花火 */
+  salute(): void {
+    const { audio, calm } = this.opts;
+    audio.cheer(1, 4);
+    audio.platinum();
+    this.world.celebrate(this.now + 4);
+    this.world.crowd.cheer(1, 4);
+    this.setPose("cheer");
+    // 打球を追っているカメラからは空が見えないので、まず目の前できらきら。花火は、打席にもどっても、しばらくつづく
+    const ahead = this.camera.getWorldDirection(new THREE.Vector3());
+    const { x, y, z } = this.camera.position;
+    for (const [i, side] of [0, -1, 1].entries()) {
+      this.fx.later_(0.05 + i * 0.22, () => this.fx.sparkle(x + ahead.x * 9 - ahead.z * side * 2.4, y + ahead.y * 9 + 1.2, z + ahead.z * 9 + ahead.x * side * 2.4, calm ? 16 : 60, 5, i ? "#8fe3ff" : "#f4fdff", 0.34));
+    }
+    const n = calm ? 3 : 12;
+    for (let i = 0; i < n; i += 1) {
+      const a = (((i * 5) % n) / (n - 1) - 0.5) * 1.1;
+      this.fx.firework(Math.sin(a) * 128, 40 + ((i * 7) % 5) * 6, -Math.cos(a) * 128, 0.9 + (i % 3) * 0.18, 0.1 + i * 0.34, PLATINUM);
     }
   }
 

@@ -38,7 +38,7 @@ export type HudState = {
   /** この球を、もう振った */
   swung: boolean;
   windText: string;
-  /** メダルの点（銅・銀・金）。日替わりにはない */
+  /** メダルの点（銅・銀・金・プラチナ）。日替わりにはない */
   goals: readonly number[] | null;
 };
 
@@ -159,10 +159,10 @@ function Goal({ goals, value }: { goals: readonly number[]; value: number }) {
   const got = goals.filter((g) => value >= g).length;
   const from = got ? goals[got - 1]! : 0;
   const to = goals[got];
-  const next = Math.min(3, got + 1) as Medal;
+  const next = Math.min(4, got + 1) as Medal;
   const k = to === undefined ? 1 : (value - from) / (to - from);
   return (
-    <div className={styles.goal} data-level={next} data-full={to === undefined || undefined} role="img" aria-label={to === undefined ? "金メダルまで、ぜんぶとどいた" : `${MEDAL_NAME[next]}まで、あと${formatPoints(to - value)}`}>
+    <div className={styles.goal} data-level={next} data-full={to === undefined || undefined} role="img" aria-label={to === undefined ? "プラチナメダルまで、ぜんぶとどいた" : `${MEDAL_NAME[next]}まで、あと${formatPoints(to - value)}`}>
       <span>
         <i key={got} style={{ width: `${Math.max(0, k) * 100}%` }} />
       </span>
@@ -295,7 +295,7 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
           {tip ? <p className={styles.callTip}>{tip}</p> : null}
           {good && s.mode !== "derby" ? <p className={styles.callPoints}>＋{formatPoints(last.points)}</p> : null}
           <ul className={styles.callTags}>
-            {s.call!.medal ? <li data-tag="gold">{MEDAL_NAME[s.call!.medal]}にとどいた！</li> : null}
+            {s.call!.medal ? <li data-tag={s.call!.medal === 4 ? "platinum" : "gold"}>{MEDAL_NAME[s.call!.medal]}にとどいた！</li> : null}
             {last.just ? <li data-tag="just">ジャスト！</li> : null}
             {last.kind === "homer" ? <li data-tag="way">{wayText(last)}</li> : null}
             {last.wide ? <li data-tag="gold">{s.mode === "derby" ? "広角打法 はずれが1つもどる" : `広角打法 ＋${formatPoints(s.aim === "auto" ? POINTS.wide / 3 : POINTS.wide)}`}</li> : null}

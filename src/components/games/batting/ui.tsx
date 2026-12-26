@@ -72,14 +72,17 @@ export function Sheet({ title, onClose, children, wide }: { title: string; onClo
   );
 }
 
-export const MEDAL_NAME = ["メダルなし", "銅メダル", "銀メダル", "金メダル"] as const;
+export const MEDAL_NAME = ["メダルなし", "銅メダル", "銀メダル", "金メダル", "プラチナメダル"] as const;
 
 /** 1まいのメダル（ふちがギザギザの、おみせのメダル） */
 export function MedalMark({ level, size = 22, dim }: { level: Medal; size?: number; dim?: boolean }) {
   return (
     <svg viewBox="0 0 40 40" width={size} height={size} className={styles.medal} data-level={level} data-dim={dim || undefined} role={dim ? undefined : "img"} aria-label={dim ? undefined : MEDAL_NAME[level]} aria-hidden={dim || undefined}>
       <circle cx="20" cy="20" r="17" className={styles.medalRim} strokeDasharray="4.450 4.450" />
+      {level === 4 ? <circle cx="20" cy="20" r="17" className={styles.medalGlow} strokeDasharray="4.450 13.350" /> : null}
       <circle cx="20" cy="20" r="14.500" className={styles.medalFace} />
+      {/* プラチナは、宝石のように、光る面がある */}
+      {level === 4 ? <path d="M20 20 14.450 6.600A14.500 14.500 0 0 1 25.550 6.600ZM20 20 33.400 25.550A14.500 14.500 0 0 1 25.550 33.400ZM20 20 6.600 25.550A14.500 14.500 0 0 1 6.600 14.450Z" className={styles.medalShine} /> : null}
       <circle cx="20" cy="20" r="11" className={styles.medalLine} />
       {/* 交差したバットとボール */}
       <path d="M13.500 26.500 25 14.500M26.500 26.500 15 14.500" className={styles.medalBat} />
@@ -88,10 +91,11 @@ export function MedalMark({ level, size = 22, dim }: { level: Medal; size?: numb
   );
 }
 
-export function MedalRow({ level, size = 20 }: { level: Medal; size?: number }) {
+/** 取ったメダルと、まだのメダル。投げるほうのメダルは、金まで（of = 3） */
+export function MedalRow({ level, size = 20, of = 4 }: { level: Medal; size?: number; of?: 3 | 4 }) {
   return (
-    <span className={styles.medalRow} role="img" aria-label={MEDAL_NAME[level]}>
-      {([1, 2, 3] as const).map((m) => (
+    <span className={styles.medalRow} data-of={of} role="img" aria-label={MEDAL_NAME[level]}>
+      {([1, 2, 3, 4] as const).slice(0, of).map((m) => (
         <MedalMark key={m} level={level >= m ? m : 0} size={size} dim />
       ))}
     </span>
@@ -123,7 +127,7 @@ export function StampMark({ stamp, on, fresh }: { stamp: Pick<Stamp, "id" | "gro
         </text>
         {medal ? (
           <text x="30" y="16.500" textAnchor="middle" dominantBaseline="central" fontSize="9">
-            {level ? ["", "銅", "銀", "金"][Number(level)] : "勝"}
+            {level ? ["", "銅", "銀", "金", "白金"][Number(level)] : "勝"}
           </text>
         ) : null}
       </svg>

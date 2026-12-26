@@ -89,7 +89,7 @@ export function ResultCard({ f, audio, pictures, hidden, onWatch, onAgain, onLob
   }, [hidden]);
 
   const goals: readonly number[] | null = mode === "cage" ? cageOf(f.cage).medals : mode === "derby" ? DERBY_MEDALS : null;
-  const next = goals && report.medal < 3 ? goals[report.medal]! : null;
+  const next = goals && report.medal < goals.length ? goals[report.medal]! : null;
   const now = mode === "derby" ? homers : total;
   const unit = mode === "derby" ? "本" : "点";
   return (
@@ -99,7 +99,7 @@ export function ResultCard({ f, audio, pictures, hidden, onWatch, onAgain, onLob
           <p className={styles.resultTitle}>{f.title}</p>
           <div className={styles.resultScore}>
             {mode === "daily" ? null : (
-              <span className={styles.resultMedal} data-on={report.medal > 0 || undefined}>
+              <span className={styles.resultMedal} data-on={report.medal > 0 || undefined} data-level={report.medal}>
                 <MedalMark level={report.medal} size={62} />
               </span>
             )}
@@ -114,7 +114,7 @@ export function ResultCard({ f, audio, pictures, hidden, onWatch, onAgain, onLob
           {goals ? (
             <p className={styles.resultNext}>
               <MedalRow level={report.medal} />
-              {next === null ? "ぜんぶのメダルを取った！" : `つぎのメダルまで、あと${formatPoints(next - now)}${unit}`}
+              {next === null ? "いちばん上の、プラチナメダル！！" : `つぎのメダルまで、あと${formatPoints(next - now)}${unit}`}
             </p>
           ) : null}
 

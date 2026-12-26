@@ -145,6 +145,23 @@
   --c: #9c6700;
 }
 
+/* プラチナ：白い面に、水色とむらさきのふち */
+.medal[data-level="4"] {
+  --a: #46bfe6;
+  --b: #e4f8ff;
+  --c: #4a5fae;
+}
+
+.medalGlow {
+  fill: none;
+  stroke: #a78bf5;
+  stroke-width: 6;
+}
+
+.medalShine {
+  fill: #fff;
+}
+
 .medalRim {
   fill: var(--a);
   stroke: var(--a);
@@ -184,6 +201,10 @@
 
 .medalRow > * + * {
   margin-left: -3px;
+}
+
+.cageBest .medalRow[data-of="4"] > * + * {
+  margin-left: -7px;
 }
 
 /* ---------- ロビー ---------- */
@@ -742,6 +763,10 @@
   --tone: #ffcb3d;
 }
 
+.goal[data-level="4"] {
+  --tone: #8fe3ff;
+}
+
 .goal > span {
   height: 6px;
   border-radius: 9px;
@@ -758,7 +783,7 @@
 }
 
 .goal[data-full] i {
-  background: linear-gradient(90deg, #ffcb3d, #fff0b0, #ffcb3d);
+  background: linear-gradient(90deg, #6fd6f7, #fff 45%, #c3b0ff);
 }
 
 .goal svg {
@@ -1240,6 +1265,10 @@
   background: linear-gradient(#ffdc62, #f2ab1f);
 }
 
+.callTags li[data-tag="platinum"] {
+  background: linear-gradient(100deg, #9fe6fb, #fff 48%, #d3c4ff);
+}
+
 .hudBottom {
   position: absolute;
   bottom: max(14px, env(safe-area-inset-bottom));
@@ -1657,6 +1686,31 @@
 
 .resultMedal[data-on] {
   animation: medal-in 0.5s 1.35s cubic-bezier(0.2, 1.7, 0.4, 1) backwards;
+}
+
+/* プラチナは、うしろで光がまわる */
+.resultMedal[data-level="4"] {
+  position: relative;
+}
+
+.resultMedal[data-level="4"]::before {
+  content: "";
+  position: absolute;
+  inset: -20px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(rgba(126, 214, 245, 0.55) 0 14deg, transparent 14deg 30deg, rgba(178, 155, 250, 0.5) 30deg 44deg, transparent 44deg 60deg);
+  mask-image: radial-gradient(circle, #000 38%, transparent 70%);
+  animation: medal-rays 14s linear infinite;
+}
+
+.resultMedal[data-level="4"] > * {
+  position: relative;
+}
+
+@keyframes medal-rays {
+  to {
+    transform: rotate(1turn);
+  }
 }
 
 @keyframes medal-in {
@@ -2102,6 +2156,15 @@
   list-style: none;
 }
 
+/* 打席ごとに、銅・銀・金・プラチナを1列に */
+.stampGroup[data-rows] ul {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.stampGroup[data-rows] button {
+  aspect-ratio: auto;
+}
+
 .stampGroup button {
   display: grid;
   place-items: center;
@@ -2166,6 +2229,14 @@
 
 .stamp[data-on][data-level="3"] {
   color: #b27a00;
+}
+
+.stamp[data-on][data-level="4"] {
+  color: #2b7fb8;
+}
+
+.stamp[data-on][data-level="4"] circle:first-child {
+  fill: rgba(120, 214, 245, 0.24);
 }
 
 .stampTell {
@@ -2609,7 +2680,8 @@
     transition-duration: 0.01ms !important;
   }
 
-  .pad[data-new] circle {
+  .pad[data-new] circle,
+  .resultMedal[data-level="4"]::before {
     animation: none !important;
   }
 
