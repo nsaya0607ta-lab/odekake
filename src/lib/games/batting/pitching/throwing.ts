@@ -68,8 +68,8 @@ export type Form = {
 };
 export const FORMS: readonly Form[] = [
   { id: "over", name: "オーバー", lead: "まっすぐが、いちばん速い。上からの角度で、落ちる球もいきる", speed: 1, bendX: 1, bendY: 1, cost: 1, from: HAND },
-  { id: "side", name: "サイド", lead: "横から、ぐいっと。スライダーとシュートが、大きく曲がる", speed: 0.965, bendX: 1.24, bendY: 0.9, cost: 0.95, from: { x: -0.86, y: 1.08, z: -17.3 } },
-  { id: "under", name: "アンダー", lead: "地面すれすれから、うき上がる。おそいけれど、つかれにくい", speed: 0.9, bendX: 1.14, bendY: 1.14, cost: 0.7, from: { x: -0.62, y: 0.4, z: -17.2 } },
+  { id: "side", name: "サイド", lead: "横から、ぐいっと。スライダーとシュートが、大きく曲がる", speed: 0.98, bendX: 1.24, bendY: 0.9, cost: 0.95, from: { x: -0.86, y: 1.08, z: -17.3 } },
+  { id: "under", name: "アンダー", lead: "地面すれすれから、うき上がる。おそいけれど、つかれにくい", speed: 0.95, bendX: 1.14, bendY: 1.14, cost: 0.85, from: { x: -0.62, y: 0.4, z: -17.2 } },
 ];
 export const formOf = (id: FormId): Form => FORMS.find((f) => f.id === id) ?? FORMS[0]!;
 

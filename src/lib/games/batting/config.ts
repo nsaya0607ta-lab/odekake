@@ -50,6 +50,15 @@ export const GRIP_REACH = 0.42;
 export const BAT_TILT = 0.1;
 /** いちばん飛ぶ、上下のずれ（球の少し下をたたく。m） */
 export const BEST_DY = 0.02;
+/** 当たる瞬間の、バットのしんの速さ（km/h）。草野球で、よく振れる人くらい */
+export const BAT_SPEED = 107.5;
+/**
+ * はねかえりの効率。ほんものの野球と同じ式で、打球の速さ ＝ これ × 球の速さ ＋（1＋これ）× バットの速さ。
+ * 木のバットのしんで、だいたい 0.2。だから同じスイングなら、速い球ほど打球も速く、遠くへ飛ぶ
+ */
+export const BOUNCE = 0.2;
+/** 球がホームベースに届くときの速さ（はなれたときの何倍か。空気でおそくなる。pitch.ts と同じ） */
+export const PLATE_RATE = 0.9;
 /** 「かんたん」（タイミングだけ）で打つとき、点にかける倍率 */
 export const EASY_RATE = 1 / 3;
 
