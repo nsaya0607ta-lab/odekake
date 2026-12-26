@@ -49,8 +49,33 @@ export const TOO_LATE = 0.15;
 /** ねらえるところ（m） */
 export const AIM_AREA = { x: 0.46, low: 0.24, high: 1.32 } as const;
 
-/** 球がはなれる場所（右投げ。左投げは x が反対） */
+/** 球がはなれる場所（右投げ・オーバースロー。左投げは x が反対） */
 export const HAND: Vec = { x: -0.42, y: 1.74, z: -17.35 };
+
+/** 投げかた。うでの高さで、球のはなれる場所・速さ・曲がりが変わる（どれか1つだけが、いつも得にならないように） */
+export type FormId = "over" | "side" | "under";
+export type Form = {
+  id: FormId;
+  name: string;
+  lead: string;
+  /** 速さ・横の曲がり・たての曲がり・1球のつかれに、それぞれかける数 */
+  speed: number;
+  bendX: number;
+  bendY: number;
+  cost: number;
+  /** 球がはなれる場所（右投げ） */
+  from: Vec;
+};
+export const FORMS: readonly Form[] = [
+  { id: "over", name: "オーバー", lead: "まっすぐが、いちばん速い。上からの角度で、落ちる球もいきる", speed: 1, bendX: 1, bendY: 1, cost: 1, from: HAND },
+  { id: "side", name: "サイド", lead: "横から、ぐいっと。スライダーとシュートが、大きく曲がる", speed: 0.965, bendX: 1.24, bendY: 0.9, cost: 0.95, from: { x: -0.86, y: 1.08, z: -17.3 } },
+  { id: "under", name: "アンダー", lead: "地面すれすれから、うき上がる。おそいけれど、つかれにくい", speed: 0.9, bendX: 1.14, bendY: 1.14, cost: 0.7, from: { x: -0.62, y: 0.4, z: -17.2 } },
+];
+export const formOf = (id: FormId): Form => FORMS.find((f) => f.id === id) ?? FORMS[0]!;
+
+/** その人の、うでの力。CPU のピッチャーは、チームごとにちがう（人が投げるときは、いつも PLAIN） */
+export type Arm = { speed: number; bend: number };
+export const PLAIN: Arm = { speed: 1, bend: 1 };
 
 /** ストライク：球のまんなかが、画面のわくの中を通ったら */
 export const FRAME = { x: ZONE.x + 0.05, low: ZONE.low - 0.05, high: ZONE.high + 0.05 } as const;
@@ -67,13 +92,15 @@ export function gradeOf(err: number | null, stamina: number): Grade {
   return n <= PERFECT ? "perfect" : n <= 0.62 ? "good" : n <= 1.12 ? "off" : "wild";
 }
 
-export type Throwing = { kind: PitchKind; aim: { x: number; y: number }; err: number | null; stamina: number; hand: Hand };
+export type Throwing = { kind: PitchKind; aim: { x: number; y: number }; err: number | null; stamina: number; hand: Hand; form?: FormId; arm?: Arm };
 
 export type Thrown = { pitch: Pitch; grade: Grade; /** ねらいから、どれだけそれたか（m） */ miss: number; /** タイミングのずれ（はばを 1 として。マイナスは早い） */ timing: number };
 
 export function throwBall(t: Throwing): Thrown {
   const spec = throwOf(t.kind);
   const side = t.hand === "right" ? 1 : -1;
+  const form = formOf(t.form ?? "over");
+  const arm = t.arm ?? PLAIN;
   const n = t.err === null ? 1.7 : Math.max(-1.7, Math.min(1.7, t.err / releaseWindow(t.stamina)));
   const a = Math.abs(n);
   const grade = gradeOf(t.err, t.stamina);
@@ -89,10 +116,10 @@ export function throwBall(t: Throwing): Thrown {
     x += (0 - x) * 0.6;
     y += (0.82 - y) * 0.6;
   }
-  const speed = spec.speed * (0.93 + 0.07 * t.stamina) * (grade === "perfect" ? 1.03 : 1 - 0.035 * Math.min(1.5, over));
-  const bend = (grade === "perfect" ? 1.12 : 1 - 0.42 * Math.min(1.45, over)) * (0.86 + 0.14 * t.stamina);
+  const speed = spec.speed * form.speed * arm.speed * (0.93 + 0.07 * t.stamina) * (grade === "perfect" ? 1.03 : 1 - 0.035 * Math.min(1.5, over));
+  const bend = arm.bend * (grade === "perfect" ? 1.12 : 1 - 0.42 * Math.min(1.45, over)) * (0.86 + 0.14 * t.stamina);
   return {
-    pitch: { kind: t.kind, speed: Math.round(speed), x, y: Math.max(0.12, y), gold: false, from: { x: HAND.x * side, y: HAND.y, z: HAND.z }, bend: { x: bend * side, y: bend } },
+    pitch: { kind: t.kind, speed: Math.round(speed), x, y: Math.max(0.12, y), gold: false, from: { x: form.from.x * side, y: form.from.y, z: form.from.z }, bend: { x: bend * form.bendX * side, y: bend * form.bendY } },
     grade,
     miss,
     timing: n,
@@ -100,7 +127,7 @@ export function throwBall(t: Throwing): Thrown {
 }
 
 /** 1球投げたあとのスタミナ。ぴったりの球は、つかれにくい */
-export const tire = (stamina: number, kind: PitchKind, grade: Grade): number => Math.max(0, stamina - throwOf(kind).cost * (grade === "perfect" ? 0.6 : 1));
+export const tire = (stamina: number, kind: PitchKind, grade: Grade, form: FormId = "over"): number => Math.max(0, stamina - throwOf(kind).cost * formOf(form).cost * (grade === "perfect" ? 0.6 : 1));
 /** 回のあいだの休み */
 export const rest = (stamina: number): number => Math.min(1, stamina + 0.14);
 

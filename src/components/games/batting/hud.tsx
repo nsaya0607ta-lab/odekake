@@ -121,7 +121,7 @@ export function slipText({ n, best, why }: Slip, miss: boolean): string {
   return "";
 }
 
-function Timing({ slip }: { slip: HudState["slip"] }) {
+export function Timing({ slip }: { slip: HudState["slip"] }) {
   const w = 50 / (TOUCH_RATIO + 0.15);
   // 赤いところ（いちばん飛ぶタイミング）は、コースで左右に動く
   const best = slip?.slip.best ?? 0;
@@ -172,7 +172,7 @@ function Goal({ goals, value }: { goals: readonly number[]; value: number }) {
 }
 
 /** 振りかたの切りかえ。指をおくところをあけるために、バッターのいないほうのはしに、たてにならべる。もう片方の指でさわっても、振らない */
-function Swings({ value, quiet, onPick }: { value: SwingId; quiet: boolean; onPick: (id: SwingId) => void }) {
+export function Swings({ value, quiet, onPick }: { value: SwingId; quiet: boolean; onPick: (id: SwingId) => void }) {
   return (
     <div className={styles.swings} data-quiet={quiet || undefined} role="group" aria-label="振りかた" onMouseDown={(e) => e.preventDefault()}>
       {SWINGS.map((w) => (

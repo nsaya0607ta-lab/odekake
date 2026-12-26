@@ -4,15 +4,16 @@
  * 1球ごとに「何を待つか」を先に決め（think）、球が来たら「振るか・いつ振るか・どこを振るか」を決める（react）。
  * 当たったあとは、打席で人が打つときとまったく同じ計算（contact.ts の meet）にかける。だから、打者にひいきはない。
  * まよいやクセは、試合の種（seed）と何球めかだけで決まる乱数から出すので、同じ試合・同じ投球なら、いつも同じ結果になる。
- * 人どうしの対戦では、react のかわりに、相手の人の振り（Swing）を入れればよい。
+ * 人が打つときは、react のかわりに、その人の振り（Swing）を入れる（hands.ts の swung）。
  */
 import { batOf } from "../bats";
 import { createRng, hashText } from "../cages";
 import { BEST_DY } from "../config";
-import { meet, reachY } from "../contact";
+import { meet } from "../contact";
 import { markAt, pitchTime } from "../pitch";
 import { swingOf, type SwingId } from "../swings";
 import type { Contact, Pitch, PitchKind } from "../types";
+import { drive } from "./drive";
 import type { Batter } from "./teams";
 import { FRAME, HAND, throwOf } from "./throwing";
 
@@ -30,8 +31,6 @@ export type Swing = { err: number; aim: { x: number; y: number }; swing: SwingId
 export type Reaction = { swing: Swing | null; contact: Contact | null };
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-/** バットのはし（当たる広さの何倍か）。ここから外は、ファウルチップ */
-const TIP = 0.62;
 /** 平均 0・ばらつき 1 くらいの、山の形の乱数（±3 まで） */
 const bell = (r: () => number) => (r() + r() + r() - 1.5) * 2;
 const timeOf = (kind: PitchKind) => pitchTime({ speed: throwOf(kind).speed, from: HAND });
@@ -125,15 +124,5 @@ export function react(batter: Batter, pitch: Pitch, guess: Guess, past: readonly
   const swing: SwingId = two ? "meet" : near && power > 0.42 && r() < power ? "full" : "normal";
   const hit = meet({ pitch, err, mode: "self", aim, hand: batter.hand, bat: batOf("wood"), swing: swingOf(swing), window: 1 });
   if (!hit) return { swing: { err, aim, swing }, contact: null };
-  // バットのはしに当たった球は、うしろや横へのファウルになる
-  const edge = (hit.dy - BEST_DY) / (reachY(batOf("wood"), swingOf(swing)) - BEST_DY);
-  if (Math.abs(edge) > TIP) {
-    const side = (batter.hand === "right" ? 1 : -1) * (err < 0 ? -1 : 1);
-    const launch = { ev: 78 + 30 * r(), la: edge > 0 ? 38 + 30 * r() : -6, spray: side * (edge > 0 ? 100 + 65 * r() : 58 + 20 * r()), spin: 900, side: 0 };
-    return { swing: { err, aim, swing }, contact: { ...hit, just: false, launch } };
-  }
-  // 試合の打球は、すこし外れた当たりでも、そこそこの速さで飛ぶ（ほんものの野球と同じくらい、ヒットになるように）
-  const full = 150;
-  const ev = full * (0.55 + 0.47 * Math.min(1.06, hit.launch.ev / full)) * (0.83 + 0.16 * power);
-  return { swing: { err, aim, swing }, contact: { ...hit, launch: { ...hit.launch, ev } } };
+  return { swing: { err, aim, swing }, contact: drive(hit, { hand: batter.hand, bat: batOf("wood"), swing: swingOf(swing), err, power }, r) };
 }

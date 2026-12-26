@@ -347,6 +347,12 @@ function verify() {
         ok(a.every((p) => Math.abs(p.x) <= C.ZONE.x + 0.03 && p.y > 0.35 && p.y < 1.1 && p.speed <= cage.speed[1]), `${cage.name}：球がはずれすぎ`);
       }
     }
+    // どの速さの打席にも、まっすぐと、曲がる球がまじる。まっすぐは4割より多い
+    for (const cage of G.CAGES) {
+      const balls = Array.from({ length: 200 }, (_, i) => G.cagePitches(cage, i + 1, C.GAME_BALLS)).flat();
+      const rate = (list) => balls.filter((p) => list.includes(p.kind)).length / balls.length;
+      ok(rate(["straight", "slow"]) > 0.37 && rate(["curve"]) > 0.06 && rate(["straight", "slow"]) < 0.82, `${cage.name}：まっすぐ・カーブのわりあい`);
+    }
     // ランダムの打席：球種と速さが、ほんとうに1球ごとにばらばらか
     const any = G.cageOf("cany");
     const games = Array.from({ length: 300 }, (_, i) => G.cagePitches(any, i + 1, C.GAME_BALLS));
@@ -366,7 +372,6 @@ function verify() {
     for (let v = 55; v < 165; v += 1) ok(G.windowOf(any, { speed: v + 1 }) <= G.windowOf(any, { speed: v }) && G.windowOf(any, { speed: v }) >= 0.88 && G.windowOf(any, { speed: v }) <= 1.35, `ランダム：${v}km/h のタイミングの広さ`);
     const days = Array.from({ length: 120 }, (_, i) => new Date(Date.UTC(2026, 11, 25 + i)).toISOString().slice(0, 10));
     ok(new Set(days.map((d) => G.dailyOf(d, 20).cage.id)).size === G.CAGES.length, "きょうの20球に、出てこない打席がある");
-    ok(days.filter((d) => d < "2027-01-01").every((d) => G.dailyOf(d, 20).cage.id !== "cany") && G.dailyOf("2026-12-26", 20).cage.id === "c130", "前の日の「きょうの20球」が変わった");
     ok(days.every((d) => JSON.stringify(G.dailyOf(d, 20)) === JSON.stringify(G.dailyOf(d, 20))), "きょうの20球が毎回ちがう");
     ok(new Set(days.map((d) => JSON.stringify(G.dailyOf(d, 20).pitches))).size === days.length, "ちがう日に同じ配球");
     let slow = 0;
@@ -406,6 +411,11 @@ function verify() {
     ok(v1.cages.c70.score === 0 && v1.derby === null && v1.aim === "self" && !v1.seen, "前の記録（v1）の点・打ちかたが、そのままのこっている");
     const full = { ...R.emptySave(), stamps: R.STAMPS.map((s) => s.id), bat: "gold", swing: "full" };
     ok(R.parseSave(R.stringifySave(full)).swing === "full" && R.parseSave(R.stringifySave(full)).bat === "gold" && B.BATS.every((b) => R.hasBat(full, b)), "スタンプをぜんぶ集めても、バットがひらかない");
+    // なくなった打席（さくら打席）のメダルは、持っている人だけのもの。へらさず、数にも入れる。打席の記録は、のこっていてもこわれない
+    const sakura = R.parseSave('{"v":2,"cages":{"cmix":{"score":60000,"homers":9,"far":131,"plays":4},"c70":{"score":12000,"homers":2,"far":120,"plays":1}},"stamps":["m-cmix-2","f-first","m-cmix-1"],"bat":"metal","cage":"cmix"}');
+    ok(sakura.stamps.join() === "f-first,m-cmix-1,m-cmix-2" && sakura.bat === "metal" && sakura.cage === "c70" && Object.keys(sakura.cages).join() === "c70", "さくら打席の記録の、引きつぎ");
+    const later = R.recordGame(sakura, { mode: "cage", cage: "c70", date: "2026-12-27", balls: [] }).save;
+    ok(later.stamps.filter((id) => id.startsWith("m-cmix")).length === 2 && R.stampsFor(later).length === R.STAMPS.length + 2 && R.stampsFor(R.emptySave()).length === R.STAMPS.length, "さくら打席のメダルが、きえた");
     const three = { ...R.emptySave(), daily: { "2026-12-30": 1, "2026-12-31": 1, "2027-01-01": 1 } };
     ok(R.dailyStreak(three, "2027-01-01") === 3 && R.dailyStreak(three, "2027-01-02") === 3 && R.dailyStreak(three, "2027-01-03") === 0, "つづけての日数");
   });

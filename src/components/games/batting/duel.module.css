@@ -1,4 +1,4 @@
-/* ピッチャーの試合。色と部品は batting.module.css と同じものを使う */
+/* 試合（投げる・打つ）。色と部品は batting.module.css と同じものを使う */
 
 .top {
   display: grid;
@@ -89,6 +89,61 @@
   color: #a9dcc2;
 }
 
+/* 2つのチームの点。いま攻撃しているほうに、しるし */
+.teams {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.teams div {
+  position: relative;
+  display: grid;
+  grid-template-columns: 4em 1.5em;
+  align-items: center;
+  padding: 0 0 0 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.teams div[data-up] {
+  background: rgba(255, 210, 63, 0.24);
+}
+
+.teams div[data-up]::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  border: 5px solid transparent;
+  border-left: 7px solid var(--yellow);
+}
+
+.teams dt {
+  font-size: 12px;
+  line-height: 1;
+}
+
+.teams [data-us] dt {
+  color: #ffc9b8;
+}
+
+.teams dd {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.05;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  animation: scored 0.6s ease-out;
+}
+
+@keyframes scored {
+  0%,
+  45% {
+    transform: scale(1.7);
+    color: var(--yellow);
+  }
+}
+
 .count {
   display: grid;
   gap: 2px;
@@ -145,6 +200,13 @@
   color: #a9dcc2;
 }
 
+.stamina small b {
+  margin-right: 7px;
+  font-size: 12px;
+  font-weight: 400;
+  color: #fff;
+}
+
 .stamina i {
   display: block;
   height: 5px;
@@ -190,6 +252,11 @@
     transform: translateX(60px);
     opacity: 0;
   }
+}
+
+.batter[data-us] {
+  padding-right: 8px;
+  box-shadow: 0 2px 0 rgba(10, 30, 26, 0.35), inset 5px 0 0 var(--red);
 }
 
 .batter small {
@@ -482,6 +549,139 @@
   color: var(--yellow);
 }
 
+.change p[data-us] {
+  background: var(--red-deep);
+}
+
+.change .line {
+  width: min(calc(100% - 32px), 330px);
+  margin-top: 2px;
+  box-shadow: 0 5px 16px rgba(10, 26, 40, 0.4);
+}
+
+/* こわい打者が、チャンスで出てきたとき */
+.star {
+  position: absolute;
+  top: 27cqh;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 112px;
+  background: linear-gradient(90deg, transparent, rgba(190, 32, 18, 0.94) 14% 86%, transparent), repeating-linear-gradient(100deg, transparent 0 22px, rgba(255, 230, 120, 0.35) 22px 26px);
+  clip-path: polygon(0 12%, 100% 0, 100% 88%, 0 100%);
+  color: #fff;
+  animation: band 1.65s cubic-bezier(0.2, 1, 0.3, 1) both;
+}
+
+.star img {
+  width: 128px;
+  height: 128px;
+  margin: -6px 0 -10px;
+  animation: slide 1.65s cubic-bezier(0.1, 1, 0.3, 1) both;
+}
+
+.star p {
+  display: grid;
+  margin: 0;
+  line-height: 1.1;
+  text-shadow: 0 3px 0 rgba(60, 6, 0, 0.5);
+}
+
+.star small {
+  font-size: 15px;
+  color: #ffe58a;
+}
+
+.star b {
+  font-size: min(11.5cqw, 52px);
+  font-weight: 400;
+}
+
+@keyframes band {
+  0% {
+    transform: scaleY(0);
+  }
+  14%,
+  84% {
+    transform: none;
+    opacity: 1;
+  }
+  100% {
+    transform: scaleY(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes slide {
+  0% {
+    transform: translateX(90px);
+  }
+  18% {
+    transform: translateX(8px);
+  }
+  100% {
+    transform: translateX(-8px);
+  }
+}
+
+/* 三振の球を、スローで見せているとき */
+.slow {
+  position: absolute;
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 50px);
+  left: 0;
+  right: 0;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: #fff;
+  text-shadow: 0 2px 6px rgba(8, 24, 30, 0.7);
+  animation: pop 0.3s ease-out both;
+}
+
+.slow small {
+  padding: 2px 13px 3px;
+  border-radius: 99px;
+  background: rgba(14, 32, 30, 0.8);
+  font-size: 13px;
+}
+
+.slow b {
+  font-size: min(12cqw, 58px);
+  font-weight: 400;
+  line-height: 1.05;
+  -webkit-text-stroke: 5px var(--tone);
+  paint-order: stroke fill;
+}
+
+.slow ul {
+  display: flex;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slow li {
+  padding: 3px 12px 4px;
+  border-radius: 99px;
+  background: rgba(255, 250, 240, 0.95);
+  font-size: 21px;
+  line-height: 1.1;
+  color: var(--ink);
+  text-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.slow li i {
+  margin: 0 2px;
+  font-size: 12px;
+  font-style: normal;
+  color: var(--ink-soft);
+}
+
 /* わけのひとこと */
 .note {
   position: absolute;
@@ -499,6 +699,10 @@
   font-weight: 400;
   line-height: 1.1;
   color: #2b57a8;
+}
+
+.note[data-good] strong {
+  color: var(--red);
 }
 
 .note p {
@@ -616,6 +820,76 @@
   box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55);
 }
 
+/* 試合の長さ */
+.innings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 13px;
+  background: #e7d8b6;
+}
+
+.innings button {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 7px 4px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  font-size: 16px;
+  color: var(--ink-soft);
+}
+
+.innings button[aria-pressed="true"] {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(60, 40, 0, 0.25);
+}
+
+.innings small {
+  font-size: 12px;
+}
+
+.past {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--ink-soft);
+}
+
+.past b {
+  margin: 0 1px;
+  font-size: 16px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.past[data-won] b:first-child {
+  color: var(--red);
+}
+
+.ace {
+  margin-left: 2px;
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.go {
+  display: grid;
+}
+
+.go[data-two] {
+  grid-template-columns: 1.25fr 1fr;
+  gap: 8px;
+}
+
+.go button {
+  width: 100%;
+}
+
 /* ---------- 球種 ---------- */
 
 .throws {
@@ -722,7 +996,94 @@
   font-variant-numeric: tabular-nums;
 }
 
+.forms {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0;
+}
+
+.forms > div {
+  display: grid;
+  grid-template-columns: 5.6em 1fr;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 11px;
+  border-radius: 11px;
+  background: var(--cream);
+}
+
+.forms dd {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 /* ---------- 結果 ---------- */
+
+/* 試合の点 */
+.final {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  gap: 10px;
+  margin: 6px auto 2px;
+  max-width: 300px;
+}
+
+.final p {
+  display: grid;
+  justify-items: center;
+  margin: 0;
+}
+
+.final small {
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.final b {
+  font-size: 66px;
+  font-weight: 400;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.final[data-won] p[data-us] b {
+  color: var(--red);
+  animation: pop 0.5s cubic-bezier(0.2, 1.7, 0.4, 1) 0.25s backwards;
+}
+
+.final i {
+  padding-bottom: 12px;
+  font-size: 32px;
+  font-style: normal;
+  line-height: 1;
+  color: var(--ink-soft);
+}
+
+.versus {
+  margin: 2px 0 0;
+  font-size: 13px;
+  text-align: center;
+  color: var(--ink-soft);
+}
+
+.versus b {
+  margin: 0 1px;
+  font-size: 17px;
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.versus em {
+  margin-left: 9px;
+  padding: 2px 10px 3px;
+  border-radius: 99px;
+  background: var(--yellow);
+  font-style: normal;
+  color: #4c2c00;
+}
+
 
 .line {
   width: min(100%, 330px);
@@ -756,6 +1117,16 @@
 
 .line td[data-hurt] {
   color: #ff9d86;
+}
+
+.line td[data-run] {
+  color: #ffe58a;
+}
+
+.line tbody th {
+  font-size: 14px;
+  text-align: left;
+  padding-left: 12px;
 }
 
 .line td:last-child {
@@ -839,6 +1210,13 @@
   background: var(--cream);
   box-shadow: inset 0 0 0 1.5px var(--line);
   font-size: 14px;
+}
+
+.book h3 {
+  margin: 11px 0 0;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--ink-soft);
 }
 
 .book button[aria-expanded="true"] svg {
@@ -987,6 +1365,33 @@
 
   .note {
     bottom: calc(max(10px, env(safe-area-inset-bottom)) + 42px);
+  }
+
+  /* 横長：まんなかのゾーンと球をかくさないように、打者のいないほうへ */
+  .slow {
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 56px);
+    right: max(6px, env(safe-area-inset-right));
+    left: 62%;
+  }
+
+  .slow[data-batter="left"] {
+    right: 63%;
+    left: max(6px, env(safe-area-inset-left));
+  }
+
+  .slow b {
+    font-size: min(6cqw, 46px);
+  }
+
+  .slow ul {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+  }
+
+  .slow li {
+    padding: 2px 9px 3px;
+    font-size: 18px;
   }
 
   .pad {
