@@ -1,7 +1,8 @@
 /**
- * わんこバッティングセンターの音（Web Audio でその場で作る。音のファイルは使わない）
+ * わんこバッティングセンターの音（お祝いの曲のほかは、Web Audio でその場で作る）
  * =============================================================
  * ・バットごとの当たりの音、マシンの音、的の音、歓声、花火
+ * ・ホームランなどのお祝いの曲は、ほんものの楽器の録音で作った演奏（public/audio/batting。作りかたは scripts/batting-music.py）
  * ・打席ごとの曲と、その季節の音（うぐいす・ひぐらし・鈴虫・こおろぎ・風など）
  * ・音量はアプリの設定（BGM・タップ音のスライダー）にしたがう。遊んでいる間はアプリのBGMを止める
  */
@@ -9,10 +10,20 @@ import { getAudioContext, resumeAudioContext } from "@/lib/audio-context";
 import { setBgmSuppressed } from "@/lib/bgm-engine";
 import type { BatSpec } from "@/lib/games/batting/bats";
 import type { ThemeId } from "@/lib/games/batting/cages";
+import { targetOf } from "@/lib/games/batting/config";
 import type { TargetId } from "@/lib/games/batting/types";
 import { DEFAULT_BGM_VOLUME, getBgmVolume, getTapVolume, SOUND_SETTINGS_EVENT, sliderToGain } from "@/lib/sound-settings";
 
-type Rig = { ac: AudioContext; master: GainNode; sfx: GainNode; bgm: GainNode; amb: GainNode; duck: GainNode; echo: DelayNode; noise: AudioBuffer };
+type Rig = { ac: AudioContext; master: GainNode; sfx: GainNode; bgm: GainNode; amb: GainNode; duck: GainNode; /** お祝いの曲のあいだ、打席の曲をとめておくところ */ under: GainNode; tune: GainNode; echo: DelayNode; noise: AudioBuffer };
+
+/** お祝いの曲。先に使いそうなものから読みこむ。どれも変ロ長調なので、かさねても、つづけても、にごらない */
+const TUNES = ["homer-1", "hit-1", "medal", "big", "catch", "sparkle", "homer-2", "hit-2", "close", "result", "homer-3"] as const;
+type Tune = (typeof TUNES)[number];
+const HOMER_TUNES = ["homer-1", "homer-2", "homer-3"] as const;
+/** 的そのものの音をきかせてから、お祝いの曲がはじまるまで（秒） */
+const TARGET_WAIT: Partial<Record<TargetId, number>> = { taiko: 0.6, bell: 0.55, daruma: 0.4, neko: 0.3, tako: 0.3, machine: 0.35 };
+/** 効果音にくらべた、お祝いの曲の大きさ */
+const TUNE_LEVEL = 0.66;
 
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 const _ = null;
@@ -65,6 +76,12 @@ export class BattingAudio {
   private paused = false;
   private song: ThemeId = "hiru";
   private motor: { osc: OscillatorNode; gain: GainNode } | null = null;
+  private tunes = new Map<Tune, AudioBuffer>();
+  private loading = false;
+  /** いま鳴っているお祝いの曲 */
+  private playing: { gain: GainNode; node: AudioBufferSourceNode; until: number } | null = null;
+  private sparkled = -9;
+  private homerTurn = Math.floor(Math.random() * HOMER_TUNES.length);
   private onSettings = () => this.applyVolume();
   private onVisible = () => this.applyVolume();
 
@@ -85,6 +102,8 @@ export class BattingAudio {
         const bgm = gain();
         const amb = gain();
         const duck = gain();
+        const under = gain();
+        const tune = gain();
         const comp = ac.createDynamicsCompressor();
         comp.threshold.value = -14;
         comp.ratio.value = 5;
@@ -102,17 +121,22 @@ export class BattingAudio {
         back.connect(echo);
         soft.connect(master);
         sfx.connect(master);
-        bgm.connect(duck);
+        bgm.connect(under);
+        under.connect(duck);
         amb.connect(duck);
         duck.connect(master);
         master.connect(comp);
         comp.connect(ac.destination);
+        // お祝いの曲は、仕上げずみ。花火や歓声につられて大きさがゆれないように、べつの道を通す
+        tune.gain.value = 0;
+        tune.connect(ac.destination);
         const noise = ac.createBuffer(1, Math.floor(ac.sampleRate * 2), ac.sampleRate);
         const d = noise.getChannelData(0);
         for (let i = 0; i < d.length; i += 1) d[i] = Math.random() * 2 - 1;
-        this.rig = { ac, master, sfx, bgm, amb, duck, echo, noise };
+        this.rig = { ac, master, sfx, bgm, amb, duck, under, tune, echo, noise };
         this.applyVolume();
         this.timer = window.setInterval(() => this.playAhead(), 90);
+        void this.loadTunes(this.rig);
       } catch {
         this.rig = null;
       }
@@ -128,12 +152,15 @@ export class BattingAudio {
     const t = rig.ac.currentTime;
     rig.master.gain.setTargetAtTime(document.hidden ? 0 : 0.92, t, 0.04);
     rig.sfx.gain.setTargetAtTime(sliderToGain(getTapVolume()), t, 0.03);
+    rig.tune.gain.setTargetAtTime(document.hidden ? 0 : sliderToGain(getTapVolume()) * TUNE_LEVEL, t, 0.04);
     rig.bgm.gain.setTargetAtTime(scale * (this.paused ? 0.16 : 0.42), t, 0.12);
     rig.amb.gain.setTargetAtTime(scale * 0.5, t, 0.1);
   }
 
+  /** ひとやすみ・もどる・はじめる・もう1ゲーム。どれも場面が変わるので、お祝いの曲はそこでおわり */
   setPaused(paused: boolean): void {
     this.paused = paused;
+    this.endTune(0.45);
     this.applyVolume();
   }
 
@@ -151,15 +178,118 @@ export class BattingAudio {
     document.removeEventListener("visibilitychange", this.onVisible);
     this.stopMotor();
     if (this.rig) {
-      const { master, ac, echo } = this.rig;
+      const { master, ac, echo, tune } = this.rig;
+      this.endTune(0.25);
+      this.tunes.clear();
       master.gain.setTargetAtTime(0, ac.currentTime, 0.05);
       window.setTimeout(() => {
         master.disconnect();
+        tune.disconnect();
         echo.disconnect();
       }, 400);
       this.rig = null;
     }
     setBgmSuppressed(false);
+  }
+
+  /* ---------- お祝いの曲 ---------- */
+
+  /** はじめて画面に触れたあと、1曲ずつ読みこむ。読めない曲は、その場で作る音で鳴らす */
+  private async loadTunes(rig: Rig): Promise<void> {
+    if (this.loading) return;
+    this.loading = true;
+    for (const name of TUNES) {
+      try {
+        const res = await fetch(`/audio/batting/${name}.mp3`);
+        if (!res.ok) continue;
+        const buffer = await rig.ac.decodeAudioData(await res.arrayBuffer());
+        if (this.rig !== rig) return;
+        this.tunes.set(name, buffer);
+      } catch {
+        if (this.rig !== rig) return;
+      }
+    }
+  }
+
+  /** まだ sec 秒よりも長く、お祝いの曲がつづくか */
+  private tuneLeft(sec: number): boolean {
+    return !!this.rig && !!this.playing && this.playing.until - this.rig.ac.currentTime > sec;
+  }
+
+  /** お祝いの曲を鳴らす（前の曲とは入れかわる）。over なら、いまの曲にかさねる。まだ読めていなければ false */
+  private play(name: Tune, delay = 0, over = false): boolean {
+    const rig = this.rig;
+    const buffer = this.tunes.get(name);
+    if (!rig || !buffer) return false;
+    if (!over) this.endTune(0.16, delay);
+    const at = rig.ac.currentTime + delay;
+    const node = rig.ac.createBufferSource();
+    node.buffer = buffer;
+    const gain = rig.ac.createGain();
+    node.connect(gain);
+    gain.connect(rig.tune);
+    node.start(at);
+    node.onended = () => gain.disconnect();
+    if (!over) {
+      this.playing = { gain, node, until: at + buffer.duration };
+      const g = rig.under.gain;
+      g.cancelScheduledValues(rig.ac.currentTime);
+      g.setTargetAtTime(0, at, 0.07);
+      g.setTargetAtTime(1, at + buffer.duration - 0.5, 0.5);
+    }
+    return true;
+  }
+
+  /** お祝いの曲を、すっと小さくしておわらせる */
+  endTune(fade = 0.6, delay = 0): void {
+    const { rig, playing } = this;
+    if (!rig || !playing) return;
+    this.playing = null;
+    const t = rig.ac.currentTime + delay;
+    if (playing.until <= t) return;
+    playing.gain.gain.cancelScheduledValues(t);
+    const g = playing.gain.gain;
+    g.setValueAtTime(1, t);
+    g.linearRampToValueAtTime(0, t + fade);
+    playing.node.stop(t + fade + 0.02);
+    rig.under.gain.cancelScheduledValues(t);
+    rig.under.gain.setTargetAtTime(1, t + fade * 0.6, 0.4);
+  }
+
+  /** 柵をこえた！ grand は、特大・広角打法・金のボール */
+  homer(grand: boolean): void {
+    if (grand && this.play("big")) return;
+    for (let i = 0; i < HOMER_TUNES.length; i += 1) {
+      const name = HOMER_TUNES[(this.homerTurn + i) % HOMER_TUNES.length]!;
+      if (!this.play(name)) continue;
+      this.homerTurn += i + 1;
+      return;
+    }
+    this.fanfare();
+  }
+
+  /** 的やキャッチ・メダルの、短い曲。ほかの曲のとちゅうなら、きらきらをかさねる */
+  private accent(name: Tune, delay: number, level: number): void {
+    if (!this.tuneLeft(delay + 0.9)) {
+      if (!this.play(name, delay)) this.chime(level, delay);
+      return;
+    }
+    // きらきらは、つづけて何度も鳴らさない。キャッチの曲は、ほかの曲のあいだは鳴らさない
+    const at = this.rig!.ac.currentTime + delay;
+    if (name === "catch" || at - this.sparkled < 0.9) return;
+    this.sparkled = at;
+    if (!this.play("sparkle", delay, true)) this.chime(level, delay);
+  }
+
+  /** メダルの点にとどいた。level は 0〜2 */
+  medal(level: number): void {
+    this.accent("medal", 0.2, level);
+  }
+
+  /** 結果のカード。proud は、メダルかベストのとき（曲の山が、メダルの出る 1.35 秒にくる） */
+  result(proud: boolean, level: number): void {
+    this.endTune(0.8);
+    if (!this.play(proud ? "result" : "close") && proud) this.chime(level, 1.35);
   }
 
   /* ---------- 音のもと ---------- */
@@ -241,7 +371,7 @@ export class BattingAudio {
     this.tone(170, 80, 0.13, 0.34, { delay });
     this.puff(900, 300, 0.07, 0.16, { delay });
   }
-  chime(level: number, delay = 0): void {
+  private chime(level: number, delay = 0): void {
     const notes = [0, 4, 7, 12, 16, 19, 24].slice(0, 3 + level * 2);
     notes.forEach((n, i) => this.tone(mtof(72 + n), mtof(72 + n), 0.55, 0.14, { delay: delay + i * 0.075, echo: 0.35, type: "triangle" }));
   }
@@ -295,6 +425,7 @@ export class BattingAudio {
 
   /** うでがはじけて、球が出る。dur は、手もとに届くまで */
   release(dur: number, gold: boolean): void {
+    this.endTune(0.7);
     this.puff(1900, 500, 0.09, 0.22, { q: 0.8 });
     this.ring([[880, 0.5, 0.12], [1460, 0.35, 0.09]], 0.12, 0.2);
     this.puff(500, 1500, dur, 0.09, { attack: dur * 0.94, q: 1.4 });
@@ -400,7 +531,7 @@ export class BattingAudio {
     this.puff(1100, 380, 0.07, 0.3, { q: 0.8, echo: 0.2 });
     this.tone(210, 110, 0.09, 0.26);
     this.bark(0.16, 1.05);
-    this.chime(0, 0.14);
+    this.accent("catch", 0.14, 0);
   }
 
   /* ---------- 的 ---------- */
@@ -417,35 +548,33 @@ export class BattingAudio {
     } else if (id === "balloonA" || id === "balloonB") {
       this.puff(2600, 500, 0.1, 0.62, { q: 0.5, echo: 0.4 });
       this.tone(420, 90, 0.12, 0.34);
-      this.chime(1, 0.1);
     } else if (id === "machine") {
       this.ring([[520, 1, 0.32], [1240, 0.7, 0.24], [2110, 0.4, 0.16]], 0.32, 0.3);
       for (let i = 0; i < 6; i += 1) this.tone(230 + (i % 2) * 190, 330 - (i % 2) * 120, 0.09, 0.15 * (1 - i / 7), { delay: 0.12 + i * 0.075, type: "triangle" });
     } else if (id === "screen") {
       this.tone(130, 46, 0.4, 0.55, { echo: 0.4 });
       this.puff(2400, 700, 0.3, 0.3, { q: 0.6, echo: 0.3 });
-      this.chime(1, 0.18);
     } else if (id === "board") {
       this.ring([[660, 1, 0.8], [990, 0.8, 0.7], [1480, 0.5, 0.5]], 0.28, 0.5);
-      this.chime(2, 0.12);
     } else if (id === "daruma") {
       // ぼよん、ぼよん、とゆれて、目が入る
       for (let i = 0; i < 5; i += 1) this.tone(150 + i * 14, 62 + i * 6, 0.42, 0.62 * 0.72 ** i, { delay: i * 0.3, echo: 0.3 });
       this.puff(620, 180, 0.12, 0.4, { q: 0.6 });
       this.ring([[1180, 1, 0.9], [1770, 0.6, 0.7]], 0.2, 0.5, 0.42);
-      this.chime(1, 0.5);
     } else if (id === "tako") {
       // ぷにっ、と当たって、くるくる
       this.tone(210, 520, 0.16, 0.42, { type: "triangle" });
       this.puff(900, 240, 0.16, 0.42, { q: 0.8, echo: 0.3 });
       for (let i = 0; i < 9; i += 1) this.tone(380 + (i % 3) * 120, 620 + (i % 3) * 120, 0.1, 0.17 * (1 - i / 11), { delay: 0.2 + i * 0.1, type: "triangle", echo: 0.3 });
-      this.chime(1, 0.4);
     } else if (id === "neko") {
       this.meow();
       for (let i = 0; i < 9; i += 1) this.ring([[2300 + (i % 3) * 260, 1, 0.22], [3900 + (i % 3) * 300, 0.5, 0.14]], 0.1, 0.35, 0.3 + i * 0.07);
     } else {
-      [0, 7, 4, 12, 7, 16, 12, 19, 16, 24].forEach((n, i) => this.tone(mtof(72 + n), mtof(72 + n), 0.7, 0.12, { delay: i * 0.1, echo: 0.45 }));
+      this.ring([[523, 1, 1.1], [784, 0.7, 0.9], [1318, 0.4, 0.6]], 0.2, 0.5);
     }
+    // 的そのものの音が鳴ってから、お祝い
+    const { points } = targetOf(id);
+    this.accent(points >= 2000 ? "hit-2" : "hit-1", TARGET_WAIT[id] ?? 0.12, points >= 2000 ? 2 : 1);
   }
 
   private meow(): void {
@@ -532,6 +661,7 @@ export class BattingAudio {
 
   /** リプレイのはじまり */
   rewind(): void {
+    this.endTune(0.4);
     this.puff(500, 3600, 0.34, 0.16, { q: 2.2, attack: 0.2, echo: 0.2 });
     this.tone(330, 990, 0.32, 0.06, { type: "triangle", attack: 0.12, echo: 0.3 });
   }
@@ -543,8 +673,8 @@ export class BattingAudio {
     for (let i = 0; i < 9; i += 1) this.puff(4200, 3000, 0.02, 0.05 * v, { delay: 0.25 + Math.random() * 0.6, q: 2 });
   }
 
-  /** ホームランのファンファーレ */
-  fanfare(): void {
+  /** お祝いの曲が読めないときの、かわりのファンファーレ */
+  private fanfare(): void {
     const rig = this.rig;
     if (!rig) return;
     const root = SONGS[this.song].root;
