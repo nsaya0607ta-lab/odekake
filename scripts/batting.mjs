@@ -65,10 +65,10 @@ function swing(pitch, err, { mode = "auto", aim = { x: 0, y: 0 }, window = 1, ba
 
 /** 腕前：タイミングのぶれ（秒）・くせ・ミートのぶれ（m）・見のがし・コースに合わせてタイミングを変えられるか（0〜1） */
 const SKILLS = {
-  はじめて: { sd: 0.05, bias: 0.012, aim: 0.075, pass: 0.03, course: 0 },
-  ふつう: { sd: 0.032, bias: 0.004, aim: 0.05, pass: 0.01, course: 0.3 },
-  じょうず: { sd: 0.021, bias: 0, aim: 0.032, pass: 0, course: 0.65 },
-  名人: { sd: 0.013, bias: 0, aim: 0.018, pass: 0, course: 0.9 },
+  はじめて: { sd: 0.05, bias: 0.012, aim: 0.048, pass: 0.03, course: 0 },
+  ふつう: { sd: 0.032, bias: 0.004, aim: 0.032, pass: 0.01, course: 0.3 },
+  じょうず: { sd: 0.021, bias: 0, aim: 0.021, pass: 0, course: 0.65 },
+  名人: { sd: 0.013, bias: 0, aim: 0.013, pass: 0, course: 0.9 },
 };
 
 /** 速い球・曲がる球ほど、ぶれる */
@@ -78,12 +78,12 @@ function playPitch(pitch, skill, rng, opts) {
   if (rng() < skill.pass) return null;
   const goal = K.bestTiming(pitch, opts.hand ?? "right") * K.fairWindow(opts.window ?? 1, opts.bat ?? bat, opts.style ?? plain) * skill.course;
   const err = goal + skill.bias + gauss(rng) * skill.sd * wobble(pitch);
-  // 速い球・曲がる球ほど、場所を見きわめる時間がない。迷ったぶんは、まんなかへ寄る
-  const late = skill.aim * (0.7 + 0.3 * (pitch.speed / 100)) * (["straight", "slow"].includes(pitch.kind) ? 1 : 1.35);
+  // 来る場所のしるしは見えている。速い球ほど、合わせる時間がなく、まにあわないぶんは、まんなかへ寄る
+  const late = skill.aim * (0.7 + 0.3 * (pitch.speed / 100));
   const pull = Math.min(0.5, late * 5);
   const mid = (C.ZONE.low + C.ZONE.high) / 2;
   const x = pitch.x * (1 - pull) + gauss(rng) * late * 1.3;
-  const y = pitch.y + (mid - pitch.y) * pull - C.BEST_DY * (skill.aim < 0.04 ? 1 : 0.6) + gauss(rng) * late;
+  const y = pitch.y + (mid - pitch.y) * pull - C.BEST_DY + gauss(rng) * late;
   const aim = { x, y };
   return { err, out: swing(pitch, err, { ...opts, aim, clock: rng() * 100 }) };
 }

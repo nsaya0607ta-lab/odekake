@@ -1100,13 +1100,16 @@ export class BattingEngine {
     this.ghostK += (goal - this.ghostK) * (1 - Math.exp(-dt * (goal > this.ghostK ? 30 : 20)));
     const at = this.swung ? this.swungAim : this.aim;
     this.ghost.show(at.x, at.y, this.ghostK);
-    this.spot.visible = review;
+    // 「ねらって打つ」では、球がはなれたときから、来る場所にしるしを出す（曲がる球も、ほんとうに来るところ）
+    const coming = self && this.phase === "pitch" && this.pt > 0 && !!this.pitch;
+    this.spot.visible = review || coming;
+    this.spot.material.opacity = review ? 1 : clamp(this.pt * 9, 0, 0.88);
     // ふれていないときは、「ここにふれる」と、ゆっくり光らせる
     const call = self && !holding && !review && !this.swung && !this.opts.calm ? 0.5 + 0.5 * Math.sin(this.fxNow * 5.2) : 0;
     this.zoneMat.opacity = self ? 0.7 + call * 0.3 : 0.34;
     this.edgeMat.opacity = self ? 0.38 + call * 0.25 : 0.12;
     const p = this.pitch;
-    if (review) this.spot.position.set(p!.x, p!.y, 0);
+    if (this.spot.visible) this.spot.position.set(p!.x, p!.y, 0);
     const show = plan.ring && !self && this.phase === "pitch" && !this.swung && this.pt > 0 && !!p;
     this.ring.visible = show;
     this.ringGoal.visible = show;

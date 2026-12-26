@@ -276,7 +276,7 @@ export function Hud({ s, distance, onPause, onSwing, newcomer }: { s: HudState; 
 
       <footer className={styles.hudBottom}>
         {guide ? (
-          <p className={styles.tapHint}>{s.aim === "auto" ? "球がホームベースに来る瞬間に、タップ！" : s.holding ? "球に合わせてすべらせて、はなすと振る！" : "ストライクゾーンに、指をおいてね"}</p>
+          <p className={styles.tapHint}>{s.aim === "auto" ? "球がホームベースに来る瞬間に、タップ！" : s.holding ? "しるしに合わせてすべらせて、球が来たらはなす！" : "ストライクゾーンに、指をおいてね"}</p>
         ) : lastRate > 1 && !s.call && !s.flying && s.mode !== "derby" ? (
           <p className={styles.streak}>れんぞく ×<Tenth value={lastRate} /></p>
         ) : null}
