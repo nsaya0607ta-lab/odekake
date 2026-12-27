@@ -166,6 +166,7 @@ export class DuelEngine implements Guest {
 
   constructor(private stage: Stage, private events: DuelEvents) {
     this.cast = new Cast(stage.world);
+    if (stage.hero) this.box.bat.setArt(stage.hero);
     this.root.add(this.cast.root, this.mound.root, this.box.guide, this.box.bat.root);
     this.root.visible = false;
     stage.world.scene.add(this.root);
@@ -671,12 +672,18 @@ export class DuelEngine implements Guest {
   private moveBat(dt: number): void {
     const { box, phase, batting, pitch, pt } = this;
     const plate = batting && (phase === "enter" || phase === "sign" || phase === "windup" || phase === "pitch" || phase === "mitt" || phase === "freeze");
-    box.bat.root.visible = plate;
+    // 打ったあとも、ふりぬくところまで見せて、すっと消す
+    const past = batting && phase === "field" ? 1 - clamp((this.ft - 0.14) / 0.18, 0, 1) : 0;
+    box.bat.setAlpha(plate ? 1 : past);
+    box.bat.root.visible = plate || past > 0.01;
     if (!plate) {
+      if (past > 0.01 && dt > 0) box.bat.update(dt);
       box.update(dt, null);
       return;
     }
     const mode = this.plan!.game!.bat.aim;
+    box.bat.tint(this.stage.theme().dog);
+    box.bat.coming = phase === "pitch" && pitch ? pt / this.flightTime : -1;
     box.bat.tension = phase === "windup" ? smooth(clamp(this.wt / this.dur, 0, 1)) : phase === "pitch" ? 1 : 0;
     if (dt > 0) box.bat.update(dt);
     const review = mode === "self" && !this.turn?.flight && !!pitch && (phase === "mitt" || (phase === "pitch" && pt > this.flightTime + 0.03));
@@ -864,6 +871,7 @@ export class DuelEngine implements Guest {
     const trail = this.batting ? this.plan!.game!.bat.bat.trail : (["#ffd9a0", "#ffd9a0"] as const);
     fx.impact(this.p.set(t.pitch.x, t.pitch.y, 0), good ? 0.5 : 0.22, trail[0]);
     if (this.batting && this.plan!.game!.bat.bat.sound === "rocket" && play.kind !== "foul" && !calm) fx.blast(this.p, good ? 1 : 0.5);
+    this.box.bat.glow(good ? 0.18 : 0.08);
     if (this.batting) fx.setTail(trail[0], trail[1], play.kind === "foul" ? 0.4 : 0.8);
     else this.mound.mark(t.pitch, t.pitches - 1);
     this.eventAt = this.tossAt = this.outAt = 0;
@@ -1348,7 +1356,7 @@ export class DuelEngine implements Guest {
     else if (phase === "finale") finaleShot(want, view, this.good !== false || !!this.game);
     else if (phase === "lobby") lobbyShot(want, view);
     else if (phase === "intro") introShot(want, view);
-    else if (batting) plateShot(want, this.box.look);
+    else if (batting) plateShot(want, this.box);
     else moundShot(want, view, phase === "pitch" || phase === "mitt" ? this.pt / this.flightTime : 0);
     const k = this.cut || dt === 0 || (phase === "intro" && this.stage.calm) ? 1 : 1 - Math.exp(-dt * want.speed);
     this.cut = false;

@@ -192,6 +192,11 @@ export function BattingGame({ userId, today, dogs }: { userId: string; today: st
     audio.current?.setSong(theme);
   }, [screen, theme, plate]);
 
+  // ロビーの手前の打者は、えらんだバットを持つ
+  useEffect(() => {
+    if (screen === "lobby") engine.current?.setGear(save.bat, save.hand);
+  }, [screen, save.bat, save.hand]);
+
   /* ---------- 遊ぶ ---------- */
 
   const begin = useCallback((next: { plan: Plan; cage: CageId; windText: string; theme: ThemeId }) => {

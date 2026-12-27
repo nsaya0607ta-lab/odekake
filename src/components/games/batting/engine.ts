@@ -15,11 +15,15 @@ import { PITCH_KINDS, pitchAt, pitchTime } from "@/lib/games/batting/pitch";
 import { derbyOuts, isGrand, NEW_RUN, scoreHit, scoreMiss, type Run } from "@/lib/games/batting/score";
 import { slipOf, type Slip } from "@/lib/games/batting/slip";
 import { SWINGS, type SwingId } from "@/lib/games/batting/swings";
-import type { AimMode, BallResult, Contact, Flight, Hand, Pitch, TargetId } from "@/lib/games/batting/types";
+import type { AimMode, BallResult, BatId, Contact, Flight, Hand, Pitch, TargetId } from "@/lib/games/batting/types";
 import { Arc } from "./arc";
 import type { BattingAudio } from "./audio";
 import { Ball } from "./ball";
 import { BatterBox, FOV, HOME_LOOK, HOME_POS, LAG } from "./box";
+import type { HeroArt } from "./bat-view";
+import { BACK_SRC, BUST_SHEET, BUST_SRC, HERO_SRC } from "./hero-art";
+import { HeroPoster } from "./hero-poster";
+import { loadSheet } from "./puppet";
 import { Effects } from "./fx";
 import { clearView, LandMark, Lane, splashBall, splashDown, splashGone, splashOf, spotOf, type Splash, type Spot } from "./landing";
 import { DOG_POSES, type DogPictures, type DogPose } from "./poses";
@@ -90,7 +94,7 @@ export type Guest = {
   resize: (w: number, h: number) => void;
 };
 /** Guest に貸すもの */
-export type Stage = { world: World; fx: Effects; mark: LandMark; ball: Ball; shadow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; theme: () => Theme; clock: () => number; face: HTMLImageElement | null; calm: boolean; audio: BattingAudio };
+export type Stage = { world: World; fx: Effects; mark: LandMark; ball: Ball; shadow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; theme: () => Theme; clock: () => number; face: HTMLImageElement | null; /** 打者の絵 */ hero: HeroArt | null; calm: boolean; audio: BattingAudio };
 
 type Phase = "lobby" | "intro" | "ready" | "windup" | "pitch" | "freeze" | "follow" | "after" | "done";
 
@@ -189,6 +193,11 @@ export class BattingEngine {
   private signal = "";
   /** きょうの1本 */
   private best: Take | null = null;
+  /** 打者の絵 */
+  private hero: HeroArt | null = null;
+  /** ロビーの、大きい打者 */
+  private poster: HeroPoster | null = null;
+  private gear: { bat: BatId; hand: Hand } = { bat: "wood", hand: "right" };
   private batAt = { x: 0, y: 0, z: 0 };
   private hitClock = 0;
   /** リプレイ中。shot は場面、t は場面がはじまってからの秒（じっさいの時間） */
@@ -204,6 +213,8 @@ export class BattingEngine {
   private skipper: number | null = null;
   private camPos = HOME_POS.clone();
   private camLook = HOME_LOOK.clone();
+  /** 画面を横へずらしているわりあい（打者のいるほうを、広くあける） */
+  private across = 0;
   private goalPos = V();
   private goalLook = V();
   private fov = FOV;
@@ -224,9 +235,15 @@ export class BattingEngine {
 
   async load(theme: ThemeId): Promise<void> {
     const { font, dogs } = this.opts;
+    let side: THREE.Texture | null = null;
+    let back: THREE.Texture | null = null;
+    let bust: THREE.Texture | null = null;
     const words = "ホームラン福祭大当たり必勝焼き広角打法速球変化夏まつりもみじランダム？0123456789kmhスコア残飛距離打席オーロラ着地到達";
     await Promise.all([
       Promise.race([document.fonts.load(`700 40px ${font}`, words).catch(() => []), new Promise((ok) => window.setTimeout(ok, 2500))]),
+      loadSheet(HERO_SRC).then((t) => (side = t)),
+      loadSheet(BACK_SRC).then((t) => (back = t)),
+      loadSheet(BUST_SRC).then((t) => (bust = t)),
       ...DOG_POSES.map(async (pose) => {
         const image = new Image();
         image.src = dogs[pose];
@@ -241,6 +258,9 @@ export class BattingEngine {
       }),
     ]);
     if (this.dead) return;
+    this.hero = side && back ? { side, back } : null;
+    if (this.hero) this.bat.setArt(this.hero);
+    if (bust) this.poster = new HeroPoster(bust);
     this.world = new World(font);
     this.fx = new Effects((size) => this.opts.audio.boom(size));
     this.mark = new LandMark(font);
@@ -256,15 +276,20 @@ export class BattingEngine {
     this.shadow.visible = false;
     scene.add(this.dog, this.dogShadow, this.shadow, this.ball.mesh, this.bat.root, this.fx.group, this.arc.group, this.mark.group);
     scene.add(this.box.guide);
+    if (this.poster) {
+      this.poster.setGear(this.gear.bat, this.gear.hand);
+      scene.add(this.poster.root);
+    }
     this.theme = makeTheme(theme);
     this.world.applyTheme(this.theme);
-    this.dog.material.color.copy(this.theme.dog);
+    this.tint();
     this.ready = true;
     this.placeDog(DOG_HOME.x, DOG_HOME.z);
     this.setPose("sit");
     this.drawBoard("ようこそ！");
     this.resize();
     // さいしょの1コマで、シェーダーをぜんぶ作っておく（打席に立ってから止まらないように）
+    for (const t of [side, back, bust]) if (t) this.renderer.initTexture(t);
     this.renderer.compile(scene, this.camera);
     this.last = 0;
     this.frame = requestAnimationFrame(this.tick);
@@ -278,10 +303,24 @@ export class BattingEngine {
       this.theme = makeTheme(id);
       this.themeGoal = null;
       this.world.applyTheme(this.theme);
-      this.dog.material.color.copy(this.theme.dog);
+      this.tint();
     } else {
       this.themeGoal = makeTheme(id);
     }
+  }
+
+  /** 絵の色を、景色の明るさに合わせる */
+  private tint(): void {
+    this.dog.material.color.copy(this.theme.dog);
+    this.bat.tint(this.theme.dog);
+    this.poster?.tint(this.theme.dog);
+  }
+
+  /** ロビーでえらんだ、バットと打席の左右 */
+  setGear(bat: BatId, hand: Hand): void {
+    if (this.gear.bat === bat && this.gear.hand === hand) return;
+    this.gear = { bat, hand };
+    this.poster?.setGear(bat, hand);
   }
 
   setPlate(text: string): void {
@@ -306,11 +345,13 @@ export class BattingEngine {
     this.world.arm.rotation.x = ARM_REST;
     this.setSignal("red");
     this.drawBoard("ようこそ！");
+    this.world.nets.visible = false;
     this.goLobbyCamera(1);
   }
 
   start(plan: Plan): void {
     if (!this.ready) return;
+    this.world.nets.visible = true;
     this.plan = plan;
     this.best = null;
     this.paused = false;
@@ -356,7 +397,7 @@ export class BattingEngine {
 
   /** 球場を、ピッチャーの試合に貸す */
   lend(): Stage {
-    return { world: this.world, fx: this.fx, mark: this.mark, ball: this.ball, shadow: this.shadow, theme: () => this.theme, clock: () => this.now, face: this.dogFace, calm: this.opts.calm, audio: this.opts.audio };
+    return { world: this.world, fx: this.fx, mark: this.mark, ball: this.ball, shadow: this.shadow, theme: () => this.theme, clock: () => this.now, face: this.dogFace, hero: this.hero, calm: this.opts.calm, audio: this.opts.audio };
   }
 
   /** 試合をはじめる・おわる（null で、打席にもどる） */
@@ -371,7 +412,8 @@ export class BattingEngine {
     this.dogShadow.visible = own;
     this.arc.group.visible = own;
     this.mark.hide();
-    this.world.nets.visible = own;
+    this.world.nets.visible = own && this.phase !== "lobby";
+    if (guest && this.poster) this.poster.root.visible = false;
     this.world.setMatch(!own);
     this.world.fresh();
     this.fx.clearLater();
@@ -385,6 +427,10 @@ export class BattingEngine {
     this.canvas.removeEventListener("webglcontextlost", this.onLost);
     if (this.world) this.world.dispose();
     for (const t of this.dogMaps.values()) t.dispose();
+    this.hero?.side.dispose();
+    this.hero?.back.dispose();
+    this.bat.dispose();
+    this.poster?.dispose();
     this.renderer.dispose();
   }
 
@@ -543,8 +589,10 @@ export class BattingEngine {
 
   /** 打席の目線へ、ぱっともどる */
   private cut(): void {
+    this.bat.reset(this.follow);
     if (this.follow) {
-      this.camPos.copy(HOME_POS).add(this.q.set(0, 0.22, 0.4));
+      this.across = this.box.across;
+      this.camPos.copy(this.box.home).add(this.q.set(0, 0.22, 0.4));
       this.camLook.copy(this.box.look);
       this.fov = FOV + 3;
     }
@@ -572,7 +620,6 @@ export class BattingEngine {
     this.ball.setGold(this.pitch!.gold);
     this.ball.mesh.visible = false;
     this.shadow.visible = false;
-    this.bat.reset();
     this.world.refill(this.now);
     this.placeDog(DOG_HOME.x, DOG_HOME.z);
     this.setPose("stand");
@@ -712,6 +759,7 @@ export class BattingEngine {
     this.ball.setAxis(1, 0, 0);
     this.fx.impact(this.p.set(f.xs[0]!, f.ys[0]!, f.zs[0]!), power, near);
     if (this.plan!.bat.sound === "rocket" && !foul && !this.opts.calm) this.fx.blast(this.p, power);
+    this.bat.glow(0.06 + power * 0.14);
     this.fx.setTail(gold ? "#fff0a8" : near, gold ? "#ffae2e" : tip, foul ? 0.4 : 0.62 + power * 0.3);
   }
 
@@ -847,8 +895,12 @@ export class BattingEngine {
     const [ax, ay, az] = PITCH_KINDS[b.pitch.kind].spin;
     this.ball.setAxis(-ax, ay, az);
     this.fx.setTail(b.pitch.gold ? "#ffe07a" : "#ffffff", b.pitch.gold ? "#ff9f2e" : "#bfe2ff", 0.55);
-    this.bat.reset();
+    // 真横から：打者とマシンが向きあって見える
+    this.bat.face(b.bat);
+    this.bat.setAlpha(1);
+    this.bat.reset(true);
     this.bat.tension = 1;
+    this.bat.coming = this.pt / pitchTime(b.pitch);
     for (let i = 0; i < 40; i += 1) this.bat.update(0.02);
     this.placeDog(DOG_HOME.x, DOG_HOME.z);
     this.setPose("stand");
@@ -927,7 +979,7 @@ export class BattingEngine {
     this.leaveReplay();
     this.pitch = this.flight = null;
     this.go("done");
-    this.camPos.copy(HOME_POS);
+    this.camPos.copy(this.box.home);
     this.camLook.copy(this.box.look);
     this.fov = FOV;
     this.placeDog(DOG_HOME.x, DOG_HOME.z);
@@ -939,6 +991,8 @@ export class BattingEngine {
   private leaveReplay(): void {
     if (!this.replay) return;
     this.replay = null;
+    this.bat.face(null);
+    this.bat.reset(true);
     this.splash = null;
     this.follow = false;
     this.world.crowd.behind.visible = false;
@@ -960,11 +1014,11 @@ export class BattingEngine {
     const wide = this.size.w > this.size.h;
     const s = this.plan!.hand === "right" ? 1 : -1;
     if (r.shot === 0) {
-      // 打席のななめ前。すこしずつ近づく
+      // 打者のうしろ、真横から。すこしずつ近づく
       const k = smooth(clamp(r.t / 2.4, 0, 1));
-      this.camPos.set(s * (1.75 - k * 0.25), 0.95 + k * 0.1, -4.5 + k * 0.6);
-      this.camLook.set(s * -0.42, 1.12, 0.1);
-      this.fov = (wide ? 38 : 56) - k * 3;
+      this.camPos.set(s * (-5.2 + k * 0.5), 0.8, (wide ? 0.3 : 0.6) - k * (wide ? 0.25 : 0.12));
+      this.camLook.set(0, wide ? 0.95 : 0.7, (wide ? 0.35 : 0.62) - k * (wide ? 0.25 : 0.12));
+      this.fov = (wide ? 32 : 46) - k * 3;
       return;
     }
     // 打席の上から、球を追って外野へ。落ちるところ（当たるところ）の手前で止まる
@@ -1144,18 +1198,30 @@ export class BattingEngine {
 
   private goLobbyCamera(snap: number): void {
     const { w, h } = this.size;
-    const a = this.opts.calm ? 0.1 : Math.sin(this.now * 0.16) * 0.42;
+    const a = this.opts.calm ? 0.1 : Math.sin(this.now * 0.16) * 0.3;
     const wide = w > h * 1.05;
-    const r = wide ? 10.5 : 13;
-    this.goalPos.set(0.7 + Math.sin(a) * r, 2.1 + Math.sin(this.now * 0.13) * 0.4, -18 + Math.cos(a) * r);
-    this.goalLook.set(0.6, 1.9, -18.4);
+    // 下（横長なら右）に、えらぶカードが出る。のこったところに、手前の打者と、マシン・フレブルをならべる
+    const free = wide ? { w: w - Math.min(w * 0.46, 430), h } : { w, h: clamp(h - 462, 180, h * 0.62) };
+    const fov = wide ? 46 : 52;
+    const zoom = wide ? h * 0.105 : 27 + free.h * 0.045;
+    const r = h / (2 * Math.tan((fov * Math.PI) / 360) * zoom);
+    // せなかを見せる絵なので、右打ちは左向き（投手が左）、左打ちは右向き
+    const side = !this.poster || this.gear.hand === "left" ? 1 : -1;
+    this.goalPos.set(1.2 + Math.sin(a) * r, 2.3 + Math.sin(this.now * 0.13) * 0.4, -18 + Math.cos(a) * r);
+    this.goalLook.set(1.1, 1.45, -18.2);
     this.camPos.lerp(this.goalPos, snap);
     this.camLook.lerp(this.goalLook, snap);
-    this.fov += (46 - this.fov) * snap;
-    // 下（横長なら右）に、えらぶ画面が出るので、見せたいものを上（左）へよせる
-    if (wide) this.camera.setViewOffset(w, h, w * 0.24, h * 0.02, w, h);
-    else this.camera.setViewOffset(w, h, 0, h * 0.265, w, h);
+    this.fov += (fov - this.fov) * snap;
+    const across = this.poster ? 0.5 + side * (wide ? 0.25 : 0.265) : 0.5;
+    const ox = w / 2 - free.w * across;
+    const oy = h / 2 - free.h * (wide ? 0.62 : 0.66);
+    this.camera.setViewOffset(w, h, ox, oy, w, h);
+    this.lobbyView = { w, h, ox, oy };
+    const scale = 0.245 + free.h * 0.00043;
+    this.lobbyAt = { left: BUST_SHEET.w * scale * (wide ? -0.02 : -0.17), right: free.w, top: Math.max(wide ? 66 : 64, wide ? h - BUST_SHEET.h * scale + 6 : 0), scale };
   }
+  private lobbyView = { w: 1, h: 1, ox: 0, oy: 0 };
+  private lobbyAt = { left: 0, right: 1, top: 0, scale: 1 };
 
   /** 打ってから t 秒の、画面に出す球の場所（屋根や地面に落ちたら、ぽんとはねる） */
   private ballAt(t: number, out: THREE.Vector3): THREE.Vector3 {
@@ -1223,7 +1289,7 @@ export class BattingEngine {
     flightAt(f, t, this.p);
     const rest = smooth(clamp((this.ft - this.stopAt + 0.7) / 1.3, 0, 1));
     const goal = this.goalPos.set(this.p.x - this.toX * 9, this.p.y + 2.9 + (this.stopY - this.p.y - 2.9) * rest, this.p.z - this.toZ * 9);
-    goal.lerpVectors(HOME_POS, goal, k);
+    goal.lerpVectors(this.box.home, goal, k);
     for (const id of ["balloonA", "balloonB"] as const) {
       // アドバルーンの中は、通りぬけない
       const b = targetPos(targetOf(id), this.now);
@@ -1250,22 +1316,26 @@ export class BattingEngine {
       if (cam.view?.enabled) cam.clearViewOffset();
       this.replayCamera();
     } else {
-      if (cam.view?.enabled) cam.clearViewOffset();
+      // 振ったあとは、打者のほうへ、すこしよせる
+      const seen = this.swung && this.phase !== "pitch" ? 1 : 0;
+      let across = this.box.across * (1 + seen * (this.flight ? 0.85 : 0.2));
       const posRate = 7;
       let lookRate = 7;
       let fov = FOV;
-      this.goalPos.copy(HOME_POS);
+      this.goalPos.copy(this.box.home);
       this.goalLook.copy(this.box.look);
       if (this.phase === "intro" && !calm) {
         const k = smooth(clamp((this.since - 0.75) / 1.05, 0, 1));
         this.camPos.set(1.9 - k * 1.9, 1.35 + k * 0.4, -12.6 + k * 16);
         this.camLook.lerpVectors(this.q.set(1.1, 1.35, -18), this.box.look, k);
         this.fov = 40 + k * 10;
+        this.across = across * k;
       } else {
         const f = this.flight;
         if (f && (this.phase === "follow" || this.phase === "after")) {
           if (this.follow) {
             const k = this.chase();
+            across *= 1 - k;
             this.camPos.copy(this.goalPos);
             this.ballAt(this.ft, this.goalLook);
             // やぐらの上などで、球よりずっと高いときは、すこし遠くを見て、球場が見えるようにする
@@ -1302,7 +1372,11 @@ export class BattingEngine {
         this.camPos.lerp(this.goalPos, ease(posRate));
         this.camLook.lerp(this.goalLook, ease(lookRate));
         this.fov += (fov - this.fov) * ease(5);
+        this.across += (across - this.across) * ease(9);
       }
+      const { w, h } = this.size;
+      if (Math.abs(this.across) > 5e-4) cam.setViewOffset(w, h, w * this.across, 0, w, h);
+      else if (cam.view?.enabled) cam.clearViewOffset();
     }
     this.shake = Math.max(0, this.shake - dt * 4.2);
     const s = this.shake * this.shake * 0.055;
@@ -1313,6 +1387,12 @@ export class BattingEngine {
     if (Math.abs(cam.fov - this.fov) > 0.01) {
       cam.fov = this.fov;
       cam.updateProjectionMatrix();
+    }
+    const { poster } = this;
+    if (poster) {
+      const on = this.phase === "lobby";
+      poster.shown = on ? (calm ? 1 : clamp(poster.shown + dt / 0.35, 0, 1)) : 0;
+      poster.place(cam, this.lobbyView, this.lobbyAt, this.now, calm);
     }
   }
 
@@ -1384,7 +1464,10 @@ export class BattingEngine {
     const atBat = !!plan && (phase === "ready" || phase === "windup" || phase === "pitch" || phase === "freeze");
     // 空振り・見のがしのあとは、球が通ったところと、振ったところを見せる
     const review = plan?.aim === "self" && !this.flight && !!pitch && ((phase === "pitch" && pt > pitchTime(pitch) + 0.03) || phase === "after");
-    this.bat.root.visible = !!plan && !this.away && phase !== "intro" && phase !== "done";
+    // カメラが打者のところを通りぬけるときは、すきとおらせる
+    const near = this.replay ? (this.replay.shot === 0 ? 1 : 0) : clamp((this.camPos.z - 0.7) / 1.3, 0, 1);
+    this.bat.setAlpha(near);
+    this.bat.root.visible = !!plan && phase !== "lobby" && near > 0.01;
     this.box.update(dt, plan && !this.replay && (atBat || review) ? { mode: plan.aim, pitch, pt, flying: phase === "pitch", review, swung, ring: plan.ring } : null);
   }
 
@@ -1402,7 +1485,7 @@ export class BattingEngine {
     if (this.themeGoal) {
       blendTheme(this.theme, this.themeGoal, 1 - Math.exp(-dt * 4.5));
       this.world.applyTheme(this.theme);
-      this.dog.material.color.copy(this.theme.dog);
+      this.tint();
     }
     if (this.guest) {
       const { camera } = this.guest;
@@ -1420,6 +1503,7 @@ export class BattingEngine {
     this.now += sim;
     this.step(this.phase === "freeze" ? dt : sim);
 
+    this.bat.coming = this.phase === "pitch" ? this.pt / pitchTime(this.pitch!) : -1;
     this.bat.tension = this.phase === "windup" ? smooth(clamp((this.pt + WINDUP) / WINDUP, 0, 1)) : this.phase === "pitch" ? 1 : 0;
     if (sim > 0) this.bat.update(this.replay ? sim : dt);
     this.moveArm();
