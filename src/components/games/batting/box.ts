@@ -16,12 +16,15 @@ import { spotTexture } from "./textures";
 
 /** 画面に出てから目に入るまでと、指がふれてから届くまでの、端末のおくれ（秒） */
 export const LAG = 0.025;
-/** 打席からの見えかた：目の場所・見るところ・画角 */
+/** 打席からの見えかた：目の場所・見るところ・画角。たて長の画面では、打者の体と顔がはいるように、すこしさがる */
 export const HOME_POS = new THREE.Vector3(0, 1.75, 3.4);
 export const HOME_LOOK = new THREE.Vector3(0, -0.5, -18);
 export const FOV = 50;
 /** たて長の画面では、ストライクゾーンの下に指をおく広さをつくるために、すこし下を向く */
-const TALL_LOOK_Y = -1.6;
+const TALL_LOOK_Y = -1.75;
+const TALL_HOME_Z = 4;
+/** たて長の画面では、打者のいるほうを広くあける（画面のはばの、どれだけずらすか） */
+const TALL_SHIFT = 0.13;
 /** まだふれていないときの、バットの場所（m） */
 const AIM_HOME = { x: 0, y: 0.77 };
 /**
@@ -56,8 +59,11 @@ export class BatterBox {
   readonly guide = new THREE.Group();
   /** 打席からの見えかた（カメラが動いていても、マウスの場所をここから計算する） */
   readonly eye = new THREE.PerspectiveCamera(FOV, 1, 0.05, 100);
-  /** 打席から見るところ */
+  /** 打席の目の場所と、見るところ */
+  readonly home = HOME_POS.clone();
   readonly look = HOME_LOOK.clone();
+  /** 画面を、横へずらすわりあい（`setViewOffset`）。打者のいるほうがマイナス（右打ちのとき） */
+  across = 0;
   readonly keys = new Set<string>();
   /** いまの振りかた */
   style = swingOf("normal");
@@ -83,6 +89,7 @@ export class BatterBox {
   private steady = false;
   private held = false;
   private size = { w: 1, h: 1 };
+  private hand: Hand = "right";
   private p = new THREE.Vector3();
 
   constructor(private onHold: (on: boolean) => void) {
@@ -115,6 +122,8 @@ export class BatterBox {
 
   /** 打席に立つ */
   enter(bat: BatSpec, hand: Hand, swing: SwingId): void {
+    this.hand = hand;
+    this.resize(this.size.w, this.size.h);
     this.aim = { ...AIM_HOME };
     this.steady = false;
     this.release();
@@ -142,11 +151,15 @@ export class BatterBox {
 
   resize(w: number, h: number): void {
     this.size = { w, h };
-    this.look.y = h > w ? TALL_LOOK_Y : HOME_LOOK.y;
+    const tall = h > w;
+    this.look.y = tall ? TALL_LOOK_Y : HOME_LOOK.y;
+    this.home.z = tall ? TALL_HOME_Z : HOME_POS.z;
+    this.across = tall ? (this.hand === "right" ? -TALL_SHIFT : TALL_SHIFT) : 0;
+    this.bat.setFit(tall);
     this.eye.aspect = w / h;
-    this.eye.position.copy(HOME_POS);
+    this.eye.position.copy(this.home);
     this.eye.lookAt(this.look);
-    this.eye.updateProjectionMatrix();
+    this.eye.setViewOffset(w, h, w * this.across, 0, w, h);
     this.eye.updateMatrixWorld();
   }
 

@@ -1,7 +1,7 @@
 /** 試合のカメラ：場面ごとに、どこから・どこを・どのくらいの広さで見るか */
 import * as THREE from "three";
 import type { Play } from "@/lib/games/batting/pitching/defense";
-import { FOV, HOME_POS } from "./box";
+import { type BatterBox, FOV } from "./box";
 import type { Lane, Spot } from "./landing";
 
 export type Shot = { pos: THREE.Vector3; look: THREE.Vector3; fov: number; /** 画面のまんなかを、右・上へずらすわりあい */ across: number; shift: number; /** 前のカメラから、近づく速さ */ speed: number };
@@ -49,8 +49,8 @@ export function moundShot(s: Shot, v: View, k: number): void {
 }
 
 /** 打席から見る（「打つ」と同じ見えかた） */
-export function plateShot(s: Shot, look: THREE.Vector3): void {
-  put(s, [HOME_POS.x, HOME_POS.y, HOME_POS.z], [look.x, look.y, look.z], FOV, 0, 0, 30);
+export function plateShot(s: Shot, { home, look, across }: Pick<BatterBox, "home" | "look" | "across">): void {
+  put(s, [home.x, home.y, home.z], [look.x, look.y, look.z], FOV, 0, across, 30);
 }
 
 /** 打球：ホームのうしろの高いところから、追いかける。捕る人が近づいたら、ぐっとよる */
