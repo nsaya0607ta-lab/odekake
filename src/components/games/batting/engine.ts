@@ -20,7 +20,8 @@ import { Arc } from "./arc";
 import type { BattingAudio } from "./audio";
 import { Ball } from "./ball";
 import { BatterBox, FOV, HOME_LOOK, HOME_POS, LAG } from "./box";
-import { BUST_SHEET, BUST_SRC, HERO_SRC } from "./hero-art";
+import type { HeroArt } from "./bat-view";
+import { BACK_SRC, BUST_SHEET, BUST_SRC, HERO_SRC } from "./hero-art";
 import { HeroPoster } from "./hero-poster";
 import { loadSheet } from "./puppet";
 import { Effects } from "./fx";
@@ -93,7 +94,7 @@ export type Guest = {
   resize: (w: number, h: number) => void;
 };
 /** Guest に貸すもの */
-export type Stage = { world: World; fx: Effects; mark: LandMark; ball: Ball; shadow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; theme: () => Theme; clock: () => number; face: HTMLImageElement | null; /** 打者の絵 */ hero: THREE.Texture | null; calm: boolean; audio: BattingAudio };
+export type Stage = { world: World; fx: Effects; mark: LandMark; ball: Ball; shadow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; theme: () => Theme; clock: () => number; face: HTMLImageElement | null; /** 打者の絵 */ hero: HeroArt | null; calm: boolean; audio: BattingAudio };
 
 type Phase = "lobby" | "intro" | "ready" | "windup" | "pitch" | "freeze" | "follow" | "after" | "done";
 
@@ -193,7 +194,7 @@ export class BattingEngine {
   /** きょうの1本 */
   private best: Take | null = null;
   /** 打者の絵 */
-  private hero: THREE.Texture | null = null;
+  private hero: HeroArt | null = null;
   /** ロビーの、大きい打者 */
   private poster: HeroPoster | null = null;
   private gear: { bat: BatId; hand: Hand } = { bat: "wood", hand: "right" };
@@ -234,12 +235,14 @@ export class BattingEngine {
 
   async load(theme: ThemeId): Promise<void> {
     const { font, dogs } = this.opts;
-    let hero: THREE.Texture | null = null;
+    let side: THREE.Texture | null = null;
+    let back: THREE.Texture | null = null;
     let bust: THREE.Texture | null = null;
     const words = "ホームラン福祭大当たり必勝焼き広角打法速球変化夏まつりもみじランダム？0123456789kmhスコア残飛距離打席オーロラ着地到達";
     await Promise.all([
       Promise.race([document.fonts.load(`700 40px ${font}`, words).catch(() => []), new Promise((ok) => window.setTimeout(ok, 2500))]),
-      loadSheet(HERO_SRC).then((t) => (hero = t)),
+      loadSheet(HERO_SRC).then((t) => (side = t)),
+      loadSheet(BACK_SRC).then((t) => (back = t)),
       loadSheet(BUST_SRC).then((t) => (bust = t)),
       ...DOG_POSES.map(async (pose) => {
         const image = new Image();
@@ -255,8 +258,8 @@ export class BattingEngine {
       }),
     ]);
     if (this.dead) return;
-    this.hero = hero;
-    if (hero) this.bat.setArt(hero);
+    this.hero = side && back ? { side, back } : null;
+    if (this.hero) this.bat.setArt(this.hero);
     if (bust) this.poster = new HeroPoster(bust);
     this.world = new World(font);
     this.fx = new Effects((size) => this.opts.audio.boom(size));
@@ -286,7 +289,7 @@ export class BattingEngine {
     this.drawBoard("ようこそ！");
     this.resize();
     // さいしょの1コマで、シェーダーをぜんぶ作っておく（打席に立ってから止まらないように）
-    for (const t of [hero, bust]) if (t) this.renderer.initTexture(t);
+    for (const t of [side, back, bust]) if (t) this.renderer.initTexture(t);
     this.renderer.compile(scene, this.camera);
     this.last = 0;
     this.frame = requestAnimationFrame(this.tick);
@@ -424,7 +427,8 @@ export class BattingEngine {
     this.canvas.removeEventListener("webglcontextlost", this.onLost);
     if (this.world) this.world.dispose();
     for (const t of this.dogMaps.values()) t.dispose();
-    this.hero?.dispose();
+    this.hero?.side.dispose();
+    this.hero?.back.dispose();
     this.bat.dispose();
     this.poster?.dispose();
     this.renderer.dispose();
@@ -1201,7 +1205,8 @@ export class BattingEngine {
     const fov = wide ? 46 : 52;
     const zoom = wide ? h * 0.105 : 27 + free.h * 0.045;
     const r = h / (2 * Math.tan((fov * Math.PI) / 360) * zoom);
-    const side = !this.poster || this.gear.hand === "right" ? 1 : -1;
+    // せなかを見せる絵なので、右打ちは左向き（投手が左）、左打ちは右向き
+    const side = !this.poster || this.gear.hand === "left" ? 1 : -1;
     this.goalPos.set(1.2 + Math.sin(a) * r, 2.3 + Math.sin(this.now * 0.13) * 0.4, -18 + Math.cos(a) * r);
     this.goalLook.set(1.1, 1.45, -18.2);
     this.camPos.lerp(this.goalPos, snap);

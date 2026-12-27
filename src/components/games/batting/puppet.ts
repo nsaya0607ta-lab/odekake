@@ -103,6 +103,21 @@ export function reach(p: Pose, x: number, y: number): void {
   p[J.hand + 1] = y;
 }
 
+/** 両手のにぎりを (x, y) へ。ひじは曲げずに、うでごと、まわして、のびちぢみさせる（奥へのばしたうでは、短く見える） */
+export function aim(p: Pose, x: number, y: number): void {
+  for (const [s, e] of [[J.s1, J.e1], [J.s2, J.e2]] as const) {
+    const [ax, ay] = [p[J.hand]! - p[s]!, p[J.hand + 1]! - p[s + 1]!];
+    const [bx, by] = [x - p[s]!, y - p[s + 1]!];
+    const d = ax * ax + ay * ay || 1;
+    const [c, n] = [(ax * bx + ay * by) / d, (ax * by - ay * bx) / d];
+    const [ex, ey] = [p[e]! - p[s]!, p[e + 1]! - p[s + 1]!];
+    p[e] = p[s]! + c * ex - n * ey;
+    p[e + 1] = p[s + 1]! + n * ex + c * ey;
+  }
+  p[J.hand] = x;
+  p[J.hand + 1] = y;
+}
+
 /** 骨ごとの、絵から今の場所への動かしかた */
 function setBones(rest: Pose, now: Pose, bones: THREE.Matrix3[]): void {
   BONES.forEach(([from, to], i) => {
@@ -130,11 +145,14 @@ const VERTEX = `
   uniform float uBias;
   attribute vec4 aBone;
   attribute vec4 aWeight;
+  attribute float aKeep;
   varying vec2 vUv;
+  varying float vKeep;
   void main() {
     vec3 p = vec3(position.xy, 1.0);
     vec2 q = (uBone[int(aBone.x)] * p).xy * aWeight.x + (uBone[int(aBone.y)] * p).xy * aWeight.y + (uBone[int(aBone.z)] * p).xy * aWeight.z + (uBone[int(aBone.w)] * p).xy * aWeight.w;
     vUv = uv;
+    vKeep = aKeep;
     vec4 view = modelViewMatrix * vec4(q, 0.0, 1.0);
     gl_Position = projectionMatrix * view;
     // 手に持ったバットが絵をつきぬけないように、奥行きだけ、すこし手前に
@@ -147,13 +165,29 @@ const FRAGMENT = `
   uniform vec3 uFlash;
   uniform float uAlpha;
   varying vec2 vUv;
+  varying float vKeep;
   void main() {
     vec4 c = texture2D(uMap, vUv, -0.6);
-    float a = c.a * uAlpha;
+    float a = c.a * uAlpha * smoothstep(0.0, 1.2, vKeep);
     if (a < 0.01) discard;
     gl_FragColor = vec4(c.rgb * uTint + uFlash * (0.25 + c.rgb), a);
     #include <colorspace_fragment>
   }`;
+
+/** 絵の、どこを使うか：全部・上半身だけ・下半身だけ。hem は、すその線（絵の中のピクセル） */
+export type Part = { part: "up" | "low"; hem?: readonly (readonly [number, number])[] };
+/** 上半身の骨の数（BONES の、はじめから） */
+const UPPER = 8;
+/** 奥の足（手前の足より、先に描く） */
+const FAR_LEG = 12;
+
+const lineAt = (line: readonly (readonly [number, number])[], x: number): number => {
+  const i = line.findIndex((p) => p[0] > x);
+  if (i === 0) return line[0]![1];
+  if (i < 0) return line[line.length - 1]![1];
+  const [a, b] = [line[i - 1]!, line[i]!];
+  return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]);
+};
 
 /** 絵1まいぶんの、動かせる人形 */
 export class Sheet {
@@ -161,7 +195,7 @@ export class Sheet {
   readonly rest: Pose;
   private bones = BONES.map(() => new THREE.Matrix3());
 
-  constructor(art: Art, sheet: { w: number; h: number }, map: THREE.Texture) {
+  constructor(art: Art, sheet: { w: number; h: number }, map: THREE.Texture, only?: Part) {
     this.rest = restOf(art);
     const [x0, y0, w, h] = art.rect;
     const nx = Math.ceil(w / CELL);
@@ -171,6 +205,9 @@ export class Sheet {
     const uv = new Float32Array(count * 2);
     const bone = new Float32Array(count * 4);
     const weight = new Float32Array(count * 4);
+    // すその線からの、はなれぐあい（プラスが、見せるほう）
+    const keep = new Float32Array(count).fill(9);
+    const lead = new Uint8Array(count);
     const near = BONES.map(() => 0);
     for (let j = 0, i = 0; j <= ny; j += 1) for (let k = 0; k <= nx; k += 1, i += 1) {
       const px = (k / nx) * w;
@@ -179,7 +216,10 @@ export class Sheet {
       const y = (art.ground - py) * art.scale;
       pos.set([x, y, 0], i * 3);
       uv.set([(x0 + px) / sheet.w, 1 - (y0 + py) / sheet.h], i * 2);
+      if (only?.hem) keep[i] = only.part === "up" ? lineAt(only.hem, px) + 3 - py : py - lineAt(only.hem, px) + 7;
       BONES.forEach(([from, to, r], b) => {
+        near[b] = 0;
+        if (only && (b < UPPER) !== (only.part === "up")) return;
         const f = J[from];
         const t = J[to];
         const dx = this.rest[t]! - this.rest[f]!;
@@ -194,17 +234,22 @@ export class Sheet {
         bone[i * 4 + n] = b;
         weight[i * 4 + n] = v / sum;
       });
+      lead[i] = best[0]![1];
     }
+    // 下半身では、奥の足を先に描いて、手前の足を上にかさねる
+    const far: number[] = [];
     const index: number[] = [];
     for (let j = 0; j < ny; j += 1) for (let k = 0; k < nx; k += 1) {
       const a = j * (nx + 1) + k;
-      index.push(a, a + nx + 1, a + 1, a + 1, a + nx + 1, a + nx + 2);
+      (only?.part === "low" && lead[a]! >= FAR_LEG ? far : index).push(a, a + nx + 1, a + 1, a + 1, a + nx + 1, a + nx + 2);
     }
+    index.unshift(...far);
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
     g.setAttribute("aBone", new THREE.BufferAttribute(bone, 4));
     g.setAttribute("aWeight", new THREE.BufferAttribute(weight, 4));
+    g.setAttribute("aKeep", new THREE.BufferAttribute(keep, 1));
     g.setIndex(index);
     this.mesh = new THREE.Mesh(
       g,

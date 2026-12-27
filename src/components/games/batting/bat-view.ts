@@ -2,6 +2,8 @@
  * 打席の打者（2Dの絵。hero-art.ts・puppet.ts）と、手に持ったバット（3D）、ねらいの影
  * =============================================================
  * かまえ → 足を上げる → ふみこむ → 振りだし → 当たり（球の高さで3つの形）→ うでをのばす → ふりぬき、を絵でつなぐ。
+ * 打席からは、キャッチャーのうしろから見た形（behind.ts）。バットは、手前 → 右（ベースの上）→ 奥 → 左の肩、と回る。
+ * リプレイの真横からは、もらった絵の形のまま。
  * 当たる瞬間は、バットのしんが球の通るところに来るように、手の場所と立つ場所を合わせる。
  */
 import * as THREE from "three";
@@ -9,8 +11,9 @@ import { BAT_TILT } from "@/lib/games/batting/config";
 import type { SwingSpec } from "@/lib/games/batting/swings";
 import type { BatId, Hand } from "@/lib/games/batting/types";
 import { batGeometry, batMaterial, SWEET } from "./bat-shapes";
-import { ART, type FrameId, SHEET } from "./hero-art";
-import { blend, J, type Pose, reach, restOf, Sheet } from "./puppet";
+import { BEHIND, type CelId, CELS, isBack } from "./behind";
+import { ART, BACK_SHEET, backArt, type FrameId, HEM, SHEET } from "./hero-art";
+import { aim, blend, J, type Pose, reach, restOf, Sheet } from "./puppet";
 
 /** 画面に出すバットの大きさ */
 const SCALE = 1.06;
@@ -18,15 +21,15 @@ const SCALE = 1.06;
 const GRIP = 0.105;
 
 /**
- * 選手の大きさ（絵の1ピクセルが何 m か）・バットの大きさ・うしろ足をおく場所。
+ * 選手の大きさ（絵の1ピクセルが何 m か）・バットの大きさ・うしろ足をおく場所（stand は打席から、x は真横から見るとき）。
  * たて長の画面では、体も顔も見えるように、すこし小さくして、ホームベースの近くに立つ
  */
 const FIT = {
-  tall: { unit: 0.00222, bat: 0.9, x: -1.03 },
-  wide: { unit: 0.0027, bat: 1, x: -1.4 },
+  tall: { unit: 0.00222, bat: 0.9, x: -1.03, stand: -0.79 },
+  wide: { unit: 0.0027, bat: 1, x: -1.4, stand: -1.1 },
 } as const;
 /** 選手の絵を立てるところ（ホームベースからの奥行き）。真横から見るときは、ベースの手前 */
-const PLANE = { back: 0.12, side: 0.5 } as const;
+const PLANE = { back: 0.32, side: 0.5 } as const;
 /** 当たりの形。手がひくいほうから */
 const CONTACTS = ["low", "mid", "level", "top"] as const satisfies readonly FrameId[];
 
@@ -39,15 +42,22 @@ const lean = (deg: number, away = 0.06) => v(Math.cos((deg * Math.PI) / 180), Ma
 
 /** かまえ・足上げ・ふみこみの、バットの向き */
 const REST = { stand: 108, kick: 114, load: 126 } as const;
+/** 打席から見たときの、かまえの向き（度と、手前へのかたむき） */
+const REST_BACK = { stand: [80, 0.2], kick: [84, 0.28], load: [95, 0.42] } as const;
 /** 当たったあと、うでをのばしきるまで・ふりぬくまで（秒） */
 const EXTEND = [0.035, 0.12] as const;
 const WRAP = [0.12, 0.31] as const;
+/** 打席から見たとき：当たったあと、手が奥へ行くまで・左へ出るまで（秒） */
+const AWAY = [0.065, 0.13] as const;
 
 const TRAIL = 14;
 const SIZE = J.toeF + 2;
 /** 絵の中の、もとのかたち（絵が読めなくても、バットが正しい場所に出るように、絵とは別に持つ） */
 const REST_POSE = Object.fromEntries((Object.keys(ART) as FrameId[]).map((id) => [id, restOf(ART[id])])) as Record<FrameId, Pose>;
 const pose = (): Pose => new Float32Array(SIZE);
+
+/** 打者の絵 */
+export type HeroArt = { side: THREE.Texture; back: THREE.Texture };
 
 export class BatView {
   /** 右打ちの形で作ってあり、左打ちは左右をひっくり返す */
@@ -63,7 +73,10 @@ export class BatView {
   private mesh: THREE.Mesh | null = null;
   private material = batMaterial();
   private shadow: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
-  private sheets: Partial<Record<FrameId, Sheet>> = {};
+  /** 真横からの絵（全身）と、打席からの絵（上半身・下半身） */
+  private full = new Map<FrameId, Sheet>();
+  private ups = new Map<string, Sheet>();
+  private lows = new Map<FrameId, Sheet>();
   private fit: (typeof FIT)[keyof typeof FIT] = FIT.tall;
   private thick = 1;
   private side = 1;
@@ -71,8 +84,8 @@ export class BatView {
   private flash = 0;
 
   /** いまのかたち・立っているところ・絵の奥行き・バットの向き */
-  private now = REST_POSE.stand.slice();
-  private x: number = FIT.tall.x;
+  private now = BEHIND.stand.slice();
+  private x: number = FIT.tall.stand;
   private z: number = PLANE.back;
   private dir = v(0, 1, 0);
   private lift = 0;
@@ -85,11 +98,11 @@ export class BatView {
   /** 振っているとき */
   private since = 99;
   private lead = 0.05;
-  private from = { pose: pose(), dir: v(0, 1, 0), x: 0, z: 0, frame: "stand" as FrameId };
+  private from = { pose: pose(), dir: v(0, 1, 0), x: 0, z: 0, frame: "stand" as CelId };
   private hit = { pose: pose(), dir: v(1, 0, 0), x: 0, z: 0, frame: "mid" as FrameId };
   private swinging = false;
   /** いま見せている絵と、振りおわりからかまえにもどるとちゅう（0〜1） */
-  private shown: FrameId = "stand";
+  private shown: CelId = "stand";
   private back = 1;
 
   private a = pose();
@@ -143,13 +156,17 @@ export class BatView {
     this.setBat("wood", "#fff3d2");
   }
 
-  /** 選手の絵をわたす（読みこめたら） */
-  setArt(map: THREE.Texture): void {
-    for (const id of Object.keys(ART) as FrameId[]) {
-      const s = new Sheet(ART[id], SHEET, map);
-      this.sheets[id] = s;
-      this.body.add(s.mesh);
+  /** 選手の絵をわたす（読みこめたら）。side は真横からの絵、back はうしろから見た上半身 */
+  setArt({ side, back }: HeroArt): void {
+    for (const id of Object.keys(ART) as FrameId[]) this.full.set(id, new Sheet(ART[id], SHEET, side));
+    for (const { up, low } of Object.values(CELS)) {
+      if (!this.ups.has(up)) this.ups.set(up, isBack(up) ? new Sheet(backArt(up), BACK_SHEET, back, { part: "up" }) : new Sheet(ART[up], SHEET, side, { part: "up", hem: HEM[up] }));
+      if (!this.lows.has(low)) this.lows.set(low, new Sheet(ART[low], SHEET, side, { part: "low", hem: HEM[low] }));
     }
+    for (const s of this.all()) this.body.add(s.mesh);
+  }
+  private all(): Sheet[] {
+    return [...this.full.values(), ...this.lows.values(), ...this.ups.values()];
   }
 
   setBat(id: BatId, color: string): void {
@@ -184,13 +201,13 @@ export class BatView {
   setFit(tall: boolean): void {
     this.fit = tall ? FIT.tall : FIT.wide;
     if (this.swinging) return;
-    this.x = this.fit.x;
+    this.x = this.foot;
     this.size(this.fit.bat);
   }
 
   /** 景色の明るさに合わせた、絵の色 */
   tint(color: THREE.Color): void {
-    for (const s of Object.values(this.sheets)) (s.mesh.material.uniforms.uTint!.value as THREE.Color).copy(color);
+    for (const s of this.all()) (s.mesh.material.uniforms.uTint!.value as THREE.Color).copy(color);
   }
 
   /** 真横から見せる（リプレイ）。at は、バットと球が当たるところ。null で、打席からの向きにもどす */
@@ -216,13 +233,18 @@ export class BatView {
     this.flash = k;
   }
 
-  private rest(id: FrameId): Pose {
-    return REST_POSE[id];
+  private rest(id: CelId): Pose {
+    return this.sideways ? REST_POSE[id === "reach" ? "top" : id === "wrap" ? "finish" : id] : BEHIND[id];
   }
-  /** 足を上げたかたち。うしろ足はそのままで、体をすこし前にのこす（画面の外へ出ないように） */
+  /** うしろ足をおくところ */
+  private get foot(): number {
+    return this.sideways ? this.fit.x : this.fit.stand;
+  }
+  /** 足を上げたかたち。真横からは、うしろ足はそのままで、体をすこし前にのこす（画面の外へ出ないように） */
   private get raised(): Pose {
     const p = this.kicking;
     p.set(this.rest("kick"));
+    if (!this.sideways) return p;
     for (let i = 0; i < SIZE; i += 2) p[i]! += 58 * clamp(p[i + 1]! / 150, 0, 1);
     return p;
   }
@@ -254,13 +276,23 @@ export class BatView {
     const k = clamp((high - ly) / (hy - ly || 1), 0, 1);
     blend(this.rest(lo), this.rest(hi), k, hit.pose);
     hit.frame = k < 0.5 ? lo : hi;
+    // 打席からは、内角だけ、わきをしめた形（振りだしの絵）で打つ。体が画面の外へ出ない
+    const inside = this.sideways ? 0 : clamp((-0.58 - grip.x) / 0.2, 0, 1);
+    // 高い球では、こぶしが顔にかからないように、うでをのばした絵のまま
+    const tuck = high < this.rest("level")[J.hand + 1]! - 6;
+    if (inside > 0.45 && tuck) {
+      hit.pose.set(this.rest("start"));
+      hit.frame = "start";
+    }
     // 内角はうでをたたみ、外角はのばす。のこりは、立つところをずらす（ひくい球は、ひじをたたむと、ぎこちない）
     const far = hit.pose[J.hand]!;
     const arm = far - hit.pose[J.s1]!;
     const fold = 0.06 + 0.28 * rise(high, this.rest("mid")[J.hand + 1]!, this.rest("level")[J.hand + 1]!);
-    const want = (grip.x - this.fit.x) / unit;
-    const hx = clamp(want, far - arm * fold, far + arm * 0.06);
-    reach(hit.pose, hx, high);
+    const want = (grip.x - this.foot) / unit;
+    // 打席からは、うでは奥へのびているので、短く見える
+    const hx = this.sideways ? clamp(want, far - arm * fold, far + arm * 0.06) : clamp(want, Math.min(far, far - arm * 0.34 + (hit.pose[0]! + (tuck ? 95 : 128) - far + arm * 0.34) * inside), far - arm * 0.06);
+    if (this.sideways) reach(hit.pose, hx, high);
+    else aim(hit.pose, hx, high);
     hit.x = grip.x - hx * unit;
     hit.z = grip.z + 0.03;
     this.samples = [];
@@ -277,8 +309,69 @@ export class BatView {
   private static OVER = lean(72, 0.2);
   private static BACK = lean(156, 0.12);
 
+  /** 打席から見たとき：バットは、体のまわりを、手前 → 右 → 奥 → 左 → せなか、と回る */
+  private static LAY = v(0.12, 0.3, 0.95).normalize();
+  private static SWEEP = v(0.78, -0.02, 0.62).normalize();
+  private static AWAY = v(0.12, 0.04, -1).normalize();
+  private static LEFT = v(-0.92, 0.3, -0.25).normalize();
+  private static HIGH = v(-0.35, 0.85, 0.4).normalize();
+  private static ROUND = v(0.66, -0.36, 0.66).normalize();
+
+  private around(t: number): CelId {
+    const { from, hit, now } = this;
+    const B = BatView;
+    const k = t / this.lead;
+    if (k < 1) {
+      const e = smooth(k);
+      this.size(this.long + (1 - this.long) * e);
+      this.x = from.x + (hit.x - from.x) * e;
+      this.z = from.z + (hit.z - from.z) * e;
+      if (k < 0.36) this.turn(from.dir, B.LAY, k / 0.36);
+      else if (k < 0.72) this.turn(B.LAY, B.SWEEP, (k - 0.36) / 0.36);
+      else this.turn(B.SWEEP, hit.dir, (k - 0.72) / 0.28);
+      if (k < 0.34) {
+        // 手を、わきの下へおろす
+        now.set(from.pose);
+        aim(now, now[J.hand]! + 14 * k, now[J.hand + 1]! - 90 * k);
+        return from.frame;
+      }
+      blend(this.rest("start"), hit.pose, rise(k, 0.5, 1), now);
+      return k < 0.76 ? "start" : hit.frame;
+    }
+    const after = t - this.lead;
+    this.x = hit.x + (this.foot - hit.x) * rise(after, 0.03, 0.28);
+    this.z = hit.z;
+    const chest = 0.62;
+    if (after < AWAY[0]) {
+      // 手は投手のほう（奥）へ。体のむこうに、かくれていく
+      const e = after / AWAY[0];
+      now.set(hit.pose);
+      const y = now[J.pelvis + 1]! + (now[J.neck + 1]! - now[J.pelvis + 1]!) * chest;
+      aim(now, now[J.hand]! + (now[0]! + 120 - now[J.hand]!) * e * e, now[J.hand + 1]! + (y - now[J.hand + 1]!) * e);
+      this.turn(hit.dir, B.AWAY, e);
+      return hit.frame;
+    }
+    const left = this.rest("reach");
+    if (after < AWAY[1]) {
+      const e = (after - AWAY[0]) / (AWAY[1] - AWAY[0]);
+      now.set(left);
+      const y = now[J.pelvis + 1]! + (now[J.neck + 1]! - now[J.pelvis + 1]!) * chest;
+      aim(now, now[0]! - 60 - 40 * e, y + (left[J.hand + 1]! - y) * e);
+      this.turn(B.AWAY, B.LEFT, e);
+      return "reach";
+    }
+    const e = 1 - (1 - clamp((after - AWAY[1]) / (WRAP[1] - AWAY[1]), 0, 1)) ** 2;
+    blend(left, this.rest("wrap"), e, now);
+    const wrap = this.rest("wrap")[J.hand]! - this.rest("wrap")[0]!;
+    aim(now, now[0]! - 100 + (wrap + 100) * e, now[J.hand + 1]!);
+    if (e < 0.5) this.turn(B.LEFT, B.HIGH, e / 0.5);
+    else this.turn(B.HIGH, B.ROUND, (e - 0.5) / 0.5);
+    return e < 0.4 ? "reach" : "wrap";
+  }
+
   /** 振りはじめて t 秒の姿。もどり値は、見せる絵 */
-  private pose(t: number): FrameId {
+  private pose(t: number): CelId {
+    if (!this.sideways) return this.around(t);
     const { from, hit, now } = this;
     const k = t / this.lead;
     if (k < 1) {
@@ -337,10 +430,13 @@ export class BatView {
     const e = ease(18);
     if (this.long !== this.fit.bat) this.size(this.fit.bat);
     for (let i = 0; i < SIZE; i += 1) now[i]! += (b[i]! - now[i]!) * e;
-    this.x += (this.fit.x - this.x) * e;
+    this.x += (this.foot - this.x) * e;
     this.z += ((this.sideways ? PLANE.side : PLANE.back) - this.z) * e;
-    const deg = REST.stand + (REST.kick - REST.stand) * this.lift + (REST.load - REST.kick) * this.stride * this.lift + Math.sin(t * 2.5) * 4 * calm + coil * 5;
-    this.dir.lerp(lean(deg), e).normalize();
+    const mix = (a: number, b: number, c: number) => a + (b - a) * this.lift + (c - b) * this.stride * this.lift;
+    const wave = Math.sin(t * 2.5) * 4 * calm;
+    const B = REST_BACK;
+    const to = this.sideways ? lean(mix(REST.stand, REST.kick, REST.load) + wave + coil * 5) : lean(mix(B.stand[0], B.kick[0], B.load[0]) + wave + coil * 5, -mix(B.stand[1], B.kick[1], B.load[1]));
+    this.dir.lerp(to, e).normalize();
   }
 
   update(dt: number): void {
@@ -369,8 +465,8 @@ export class BatView {
       this.shown = k > 0.5 ? b : a;
       if (this.back < 1) {
         // 振りおわりの絵から、かまえの絵へ、かさねて入れかわる
-        this.back = Math.min(1, this.back + dt / 0.22);
-        this.paint([["stand", this.now, smooth(Math.min(1, this.back * 1.6))], ["finish", this.rest("finish"), 1 - smooth(clamp(this.back * 1.6 - 0.6, 0, 1))]]);
+        this.back = Math.min(1, this.back + dt / 0.16);
+        this.paint([["stand", this.now, smooth(Math.min(1, this.back * 1.6))], ["wrap", this.rest("wrap"), 1 - smooth(clamp(this.back * 1.6 - 0.6, 0, 1))]]);
       } else this.paint(k >= 1 ? [[b, this.now, 1]] : k <= 0 ? [[a, this.now, 1]] : [[a, this.now, 1], [b, this.now, k]]);
       this.hold();
     }
@@ -402,20 +498,27 @@ export class BatView {
   }
 
   /** 絵を、下から順にかさねる */
-  private paint(layers: readonly (readonly [FrameId, Pose, number])[]): void {
+  private paint(layers: readonly (readonly [CelId, Pose, number])[]): void {
     const { unit } = this.fit;
-    for (const [id, s] of Object.entries(this.sheets) as [FrameId, Sheet][]) {
-      const i = layers.findIndex((l) => l[0] === id);
-      s.show(i < 0 ? this.now : layers[i]![1], i < 0 ? 0 : layers[i]![2] * this.alpha);
-      s.mesh.renderOrder = 9 + i * 0.1;
-      (s.mesh.material.uniforms.uFlash!.value as THREE.Color).setScalar(this.flash);
-    }
+    for (const s of this.all()) s.mesh.visible = false;
+    layers.forEach(([id, p, k], i) => {
+      const { up, low } = CELS[id];
+      const parts = this.sideways ? [this.full.get(low)] : [this.lows.get(low), this.ups.get(up)];
+      parts.forEach((s, n) => {
+        // 上半身が同じ絵のときは、かさねずに、そのまま見せる
+        if (!s || s.mesh.visible) return;
+        s.show(p, k * this.alpha);
+        s.mesh.renderOrder = 9 + i * 0.1 + n * 0.05;
+        (s.mesh.material.uniforms.uFlash!.value as THREE.Color).setScalar(this.flash);
+      });
+    });
     const p = this.now;
     const l = Math.min(p[J.toeB]!, p[J.toeF]!) * unit;
     const r = Math.max(p[J.toeB]!, p[J.toeF]!) * unit;
     this.shadow.position.x = this.x + (l + r) / 2;
-    this.shadow.position.z = this.z + 0.02;
-    this.shadow.scale.set(r - l + 0.5, 1, 0.42);
+    // 打席から見ると、足は奥と手前にひらいている
+    this.shadow.position.z = this.z + (this.sideways ? 0.02 : -0.2);
+    this.shadow.scale.set(r - l + 0.5, 1, this.sideways ? 0.42 : 0.95);
     this.shadow.material.uniforms.uAlpha!.value = 0.42 * this.alpha;
   }
 
@@ -425,7 +528,7 @@ export class BatView {
     this.lift = this.stride = 0;
     this.back = 0;
     this.now.set(this.rest("stand"));
-    this.x = this.fit.x;
+    this.x = this.foot;
     this.z = this.sideways ? PLANE.side : PLANE.back;
   }
 
@@ -436,14 +539,16 @@ export class BatView {
       this.back = 1;
       this.lift = this.stride = 0;
       this.now.set(this.rest("stand"));
-      this.dir.copy(lean(REST.stand));
+      this.dir.copy(this.sideways ? lean(REST.stand) : lean(REST_BACK.stand[0], -REST_BACK.stand[1]));
+      this.x = this.foot;
+      this.z = this.sideways ? PLANE.side : PLANE.back;
     }
     this.coming = -1;
     this.fade = 0;
   }
 
   dispose(): void {
-    for (const s of Object.values(this.sheets)) s.dispose();
+    for (const s of this.all()) s.dispose();
   }
 }
 

@@ -38,7 +38,8 @@ export class HeroPoster {
   }
 
   setGear(bat: BatId, hand: Hand): void {
-    this.side = hand === "right" ? 1 : -1;
+    // もとの絵は、左打ち。右打ちは、左右をひっくり返す
+    this.side = hand === "left" ? 1 : -1;
     if (this.mesh) {
       this.bat.remove(this.mesh);
       this.mesh.geometry.dispose();
